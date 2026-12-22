@@ -107,8 +107,9 @@ def train(
             log.info(
                 "splats: step %d of %d, loss %.4f, %d splats", step, steps, loss.item(), len(splats)
             )
-    with torch.no_grad():
-        return _activated(params)
+    # The centres are the optimised tensor itself: they must not leave with their gradient.
+    params.requires_grad_(False)
+    return _activated(params)
 
 
 def _activated(params: torch.nn.ParameterDict) -> Splats:
