@@ -78,7 +78,8 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
     caught, others = int((found & missed).sum()), int((found & ~moving).sum())
     print(f"stragglers: {caught} of {int(missed.sum())} missed, {others} others")
     assert (found & missed).sum() > 0.8 * missed.sum()
-    assert (found & ~moving).sum() < 0.02 * len(splats)
+    # The training is not the same from run to run on a GPU: 35 to 170 of 7000 have been seen.
+    assert (found & ~moving).sum() < 0.05 * len(splats)
     settled = settle.settle(images, cameras, splats, moving & ~missed, steps=1000)
 
     frame = 8
@@ -104,13 +105,13 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
     # percent, so it cannot come back exactly.
     assert after_under < 0.06
     assert after_away < before_away * 1.1
-    # Away from the disk, what is not marked keeps the depth of the training. Some still splats
-    # are marked by the low motion floor, and those are laid back less exactly.
-    marked = render.draw(trained, cameras, frame, moving.float()[:, None])[0][..., 0] > 0.5
+    # Away from the disk, a pixel that no marked splat covers keeps the depth of the training. Some
+    # still splats are marked by the low motion floor: the pixels they cover in part do change.
+    share = render.draw(trained, cameras, frame, moving.float()[:, None])[0][..., 0]
     change = (after / original - 1).abs()
-    unchanged = float((change[away & ~marked] < 0.01).float().mean())
+    unchanged = float((change[away & (share < 0.01)] < 0.01).float().mean())
     # A step at the rim of the moving area would show there as a change of depth.
     step = float(change[rim].median())
     print(f"unchanged away {unchanged:.4f}, rim median {step:.4f}")
-    assert unchanged > 0.92
+    assert unchanged > 0.98
     assert step < 0.015
