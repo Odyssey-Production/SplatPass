@@ -6,16 +6,15 @@ Turn one continuous video shot into 32-bit compositing passes with Gaussian spla
 
 **Input:** one shot. The camera is unknown, but it must travel: a camera that only turns shows no depth.
 
-**Output:** one multilayer 32-bit EXR per frame, seen from the camera of the shot.
+**Output:** one multilayer 32-bit EXR per frame, seen from the camera of the shot, and the camera itself.
 
-| Pass | Content |
+| Output | Content |
 |---|---|
-| `Combined` | the source, linear |
-| `WorldPosition` | X right, Y away, Z up; the scene spans about 0 to 1 |
-| `Depth` | distance along the camera axis |
-| `Motion` | what moves in this frame once the camera is removed, in pixels per frame |
-| `SplatMotion` | motion added up over the shot |
-| `SplatMotionMax` | motion of the busiest 3 seconds |
+| `WorldP` | world position: X right, Y away, Z up; the scene spans about 0 to 1 |
+| `Depth` | distance along the camera axis, in the same units |
+| `ST` | where the same point is in a chosen reference frame, to stick a paint or a patch on the shot |
+| `Opacity` | opacity of the splats: how much of the pixel the scene covers |
+| 3D camera | the solved camera, animated, in a USD file, in the axes and units of `WorldP` |
 
 There is no depth model and no segmentation model: everything comes from splats trained on the shot.
 Scale and axes are relative, not metres.
