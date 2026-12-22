@@ -73,8 +73,8 @@ def _noise(xy: Tensor, table: Tensor) -> Tensor:
     return low * (1 - wy) + high * wy
 
 
-def _texture(points: Tensor, frame: int, tables: Tensor) -> Tensor:
-    velocity = torch.tensor(VELOCITY, dtype=points.dtype, device=points.device)
+def _texture(points: Tensor, frame: int, tables: Tensor, slide: tuple[float, float]) -> Tensor:
+    velocity = torch.tensor(slide, dtype=points.dtype, device=points.device)
     xy = points[..., :2] - velocity * frame * _in_area(points)[..., None]
     layers = zip(OCTAVES, tables, strict=True)
     return sum(weight * _noise(xy / cell, table) for (cell, weight), table in layers)
@@ -115,9 +115,18 @@ def _cast(origin: Tensor, directions: Tensor) -> Tensor:
 
 
 def make_shot(
-    width: int = 320, height: int = 180, frames: int = 12, device: str = "cpu", seed: int = 0
+    width: int = 320,
+    height: int = 180,
+    frames: int = 12,
+    device: str = "cpu",
+    seed: int = 0,
+    still: bool = False,
 ) -> SyntheticShot:
-    """Render the shot. Positions and motion are in 64 bit floats, images in 32 bit."""
+    """Render the shot. Positions and motion are in 64 bit floats, images in 32 bit.
+
+    With `still`, nothing moves but the camera.
+    """
+    slide = (0.0, 0.0) if still else VELOCITY
     focal = 1.1 * width
     rotation, center = camera_path(frames, device)
     random = torch.Generator().manual_seed(seed)
@@ -146,13 +155,13 @@ def make_shot(
     for frame in range(frames):
         # Four samples per pixel for the colour, so that fine texture does not flicker.
         offsets = [(dx, dy) for dx in (-0.25, 0.25) for dy in (-0.25, 0.25)]
-        colors = [_texture(see(frame, dx, dy), frame, tables) for dx, dy in offsets]
+        colors = [_texture(see(frame, dx, dy), frame, tables, slide) for dx, dy in offsets]
         shot.images[frame] = torch.stack(colors).mean(0)
         points = see(frame, 0, 0)
-        moving = _in_area(points)
+        moving = _in_area(points) & (not still)
         after = points.clone()
-        after[..., 0] += VELOCITY[0] * moving
-        after[..., 1] += VELOCITY[1] * moving
+        after[..., 0] += slide[0] * moving
+        after[..., 1] += slide[1] * moving
         # Added as a difference, so that still pixels stay exactly still.
         rise = height_at(after[..., 0], after[..., 1]) - height_at(points[..., 0], points[..., 1])
         after[..., 2] += rise
