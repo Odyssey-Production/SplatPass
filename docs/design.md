@@ -34,6 +34,10 @@ setting of the steps before it, so an old result is never reused by mistake.
 Only these. Anything derived from them (fog, height, slope) is left to the compositor.
 
 - **`WorldP`** (`X`, `Y`, `Z`) and **`Depth`** (`Z`) come from the rendered splat depth.
+- **`Normal`** (`x`, `y`, `z`) is in world space, on the axes of `WorldP`, of unit length and facing
+  the camera. Values go from -1 to 1 and are not remapped. It comes from the trained splats: the
+  shortest axis of each, blended with the same weights as `Depth`, then normalised. Where `Opacity`
+  is 0 it is 0, never NaN.
 - **`Opacity`** (`A`) is the accumulated opacity of the splats, not a matte of an object.
 - **`ST`** (`S`, `T`, `mask`): `WorldP` projected into the reference frame, an option that defaults to
   the middle of the shot. 0 to 1 across the picture, origin at the bottom left, pixel centres at 0.5
@@ -56,6 +60,7 @@ Motion is an internal step, not an output: it only tells which splats to settle.
 ## Behaviour to guarantee
 
 - A camera that does not travel is refused, with the measured parallax in the message.
+- `Normal` is checked against the exact normal of the synthetic relief, by its median angle error.
 - A shot where nothing moves has no splat to settle: motion is compared with a floor in pixels.
 - `WorldP`, `Depth`, `ST` and the camera agree with each other, checked by projecting one into the other.
 - Features use PopSift in its VLFeat mode. SiftGPU, and so COLMAP's GPU SIFT, is excluded by its licence.
