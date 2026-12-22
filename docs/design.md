@@ -46,7 +46,9 @@ Only these. Anything derived from them (fog, height, slope) is left to the compo
   camera or hidden: its depth along the reference camera is more than 2 % beyond the depth drawn
   there, or nothing is drawn there. In the reference frame itself, `ST` is the identity.
 - **3D camera**: one animated camera in `<shot>.usda`, Z up, metersPerUnit 1, square pixels, with the
-  rate of the shot and the same units as `WorldP` and `Depth`. A point of `WorldP` seen through it lands on its own pixel.
+  rate of the shot and the same units as `WorldP` and `Depth`. A point of `WorldP` seen through it lands on its own pixel. Only the ratio of focal length to
+  aperture counts: USD reads both in tenths of a unit, so a viewer shows them 100 times too long.
+  `metersPerUnit` stays 1, or an importer would scale the camera away from `WorldP`.
 
 One factor and one origin serve the whole shot: written positions are `(world - origin) * factor`,
 and depths are multiplied by the factor. They come from the 1st and 99th percentiles of the world
