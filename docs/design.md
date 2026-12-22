@@ -88,6 +88,8 @@ Motion is an internal step, not an output: it only tells which splats to settle.
 - The lens range does not show what the model cannot fit, such as a distorted picture.
 - Up is a guess unless the camera pans; an option gives the pitch of the camera.
 - The depth of moving things is that of their surroundings, not measured.
+- Beside something near that hides the scene behind it, the depth of what moves comes out too near,
+  by up to 20 % on a steep synthetic relief.
 - With a camera that travels fast, the noise of the flow marks still ground as moving, and slow dust
   is missed. The noise follows `d`, the median shift in pixels per frame at 1080p that a 1 % error of
   depth would cause. The way to fix it is to raise the limits of `motion.py` with it: slow above
