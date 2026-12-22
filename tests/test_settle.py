@@ -19,27 +19,6 @@ def test_a_flat_slope_is_carried_across_a_hole() -> None:
     assert (filled / slope - 1).abs().max() < 0.01
 
 
-def test_a_near_ridge_is_not_carried_behind_it() -> None:
-    y, _ = torch.meshgrid(torch.arange(200.0), torch.arange(300.0), indexing="ij")
-    # Behind the ridge nothing is below the hole: the ground's slope is not extrapolated.
-    ground = 0.1 + 0.0002 * y
-    ridge = y > 130
-    nearness = torch.where(ridge, 0.5 + 0.001 * y, ground)
-    known = torch.ones_like(ridge)
-    known[60:136, 90:210] = False
-    front = settle._in_front(torch.where(known, nearness, 0.0), known)
-    assert not front[~ridge].any()
-    filled = settle._fill(torch.where(known, nearness, 0.0), known & ~front)
-    assert (filled[60:130, 90:210] / ground[60:130, 90:210] - 1).abs().max() < 0.06
-
-
-def test_a_slanted_ground_has_nothing_in_front() -> None:
-    y, _ = torch.meshgrid(torch.arange(200.0), torch.arange(300.0), indexing="ij")
-    known = torch.ones_like(y, dtype=torch.bool)
-    known[60:136, 90:210] = False
-    assert not settle._in_front(torch.where(known, 0.02 + 0.002 * y, 0.0), known).any()
-
-
 def test_the_band_vanishes_at_the_rim() -> None:
     known = torch.ones(200, 300, dtype=torch.bool)
     known[40:160, 60:240] = False

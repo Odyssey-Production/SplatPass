@@ -8,8 +8,7 @@ trained again, without leaving that range of depths.
 The limits: moving things are laid close to the scenery behind them, so the passes do not give
 their real distance. The depth carried across them is smooth, so scenery that is never seen
 behind them loses its shape there, also when the training had found it (moving water). Beside a
-jump of depth the farther side is carried, so what moves in front of the near side lands behind
-it, hidden by it where the near side is still seen.
+jump of depth, the carried depth goes smoothly from one side to the other.
 """
 
 import logging
@@ -34,8 +33,6 @@ BAND = 0.03
 """A settled splat stays in front of the carried depth by at most this share of the depth."""
 MIN_STILL = 0.05
 """A frame with less still picture than this share is not used to carry depth."""
-JUMP = 0.15
-"""Two still pixels a few apart whose depths differ by more than this belong to two surfaces."""
 
 
 def settle(
@@ -120,10 +117,8 @@ def _carried(
     known = ~(_dilate((share > 0.1).to(share), margin) > 0) & (alpha > 0.9)
     if known.float().mean() < MIN_STILL:
         return share, known, None
-    # One over the depth is linear across the picture for a flat surface. What stands in front of
-    # the scene behind, like a near ridge, is not carried across what is behind it.
-    nearness = torch.where(known, 1 / around, 0.0)
-    return share, known, 1 / _fill(nearness, known & ~_in_front(nearness, known))
+    # One over the depth is linear across the picture for a flat surface.
+    return share, known, 1 / _fill(torch.where(known, 1 / around, 0.0), known)
 
 
 @dataclass
@@ -225,39 +220,6 @@ def _fill(values: Tensor, known: Tensor) -> Tensor:
             filled = filled / 4
         filled = torch.where(fixed, given, filled)
     return filled
-
-
-def _in_front(nearness: Tensor, known: Tensor) -> Tensor:
-    """Still surfaces that stand in front of the one behind, beside a moving area.
-
-    Found where the depth jumps between known pixels at the rim of a moving area, then followed as
-    long as the surface stays continuous and clearly nearer than what is behind the jump. A surface
-    without a jump, however slanted, is never one.
-
-    Args:
-        nearness: Height x width, one over the depth, read only where `known`.
-        known: Height x width booleans.
-
-    Returns:
-        Height x width booleans.
-    """
-    reach = max(3, nearness.shape[1] // 200) | 1
-    farthest = -_dilate(torch.where(known, -nearness, -torch.inf), reach)
-    rim = _dilate((~known).to(nearness), 4 * reach + 1) > 0
-    front = known & rim & (nearness > (1 + JUMP) * farthest)
-    # For every front pixel, the nearness of what is behind it.
-    behind = torch.where(front, farthest, torch.inf)
-    for step in range(sum(nearness.shape)):
-        value = _dilate(torch.where(front, nearness, 0.0), 3)
-        beyond = -_dilate(-behind, 3)
-        new = known & ~front & ((value - nearness).abs() < 0.02 * nearness)
-        new &= nearness > (1 + JUMP) * beyond
-        front |= new
-        behind = torch.where(new, beyond, behind)
-        # Asking the GPU whether anything is left costs more than a few idle steps.
-        if step % 16 == 0 and not new.any():
-            break
-    return front
 
 
 def _inside(known: Tensor) -> Tensor:
