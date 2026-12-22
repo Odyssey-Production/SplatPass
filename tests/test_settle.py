@@ -81,23 +81,29 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
         f"under {before_under:.4f} -> {after_under:.4f}, away {before_away:.4f} -> {after_away:.4f}"
     )
     assert before_under > 0.1
-    # Nothing is seen under the disk, and the ground waves there: carrying even the true depth over
-    # it leaves an error. The splats may end at that depth or a little in front of it.
+    # Beside a near ridge the ground behind it is not seen, and the marked area changes with the
+    # training: the error is compared with the best that carrying the true depth over it can do.
+    marked = (moving & ~missed) | found
+    share = render.draw(splats, cameras, frame, marked.float()[:, None])[0][..., 0]
     true = local[..., 2].float()
-    known = settle._dilate(shot.moving[frame].float(), 9) == 0
-    carried = 1 / settle._fill(torch.where(known, 1 / true, 0.0), known)
-    reachable = float((carried / true - 1).abs()[under].median())
-    print(f"carried true depth leaves {reachable:.4f}")
-    assert after_under < reachable + 0.01
-    assert after_under < before_under / 2
-    assert after_away < before_away * 1.1
-    # Away from the disk, a pixel that no marked splat covers keeps the depth of the training. Some
-    # still splats are marked by the low motion floor: the pixels they cover in part do change.
-    share = render.draw(trained, cameras, frame, moving.float()[:, None])[0][..., 0]
-    change = (after / original - 1).abs()
-    unchanged = float((change[away & (share < 0.01)] < 0.01).float().mean())
-    # A step at the rim of the moving area would show there as a change of depth.
-    step = float(change[rim].median())
-    print(f"unchanged away {unchanged:.4f}, rim median {step:.4f}")
-    assert unchanged > 0.98
-    assert step < 0.015
+    known = settle._dilate((share > 0.1).float(), 9) == 0
+    best = 1 / settle._fill(torch.where(known, 1 / true, 0.0), known)
+
+    def error(depth: torch.Tensor, area: torch.Tensor) -> float:
+        return float((depth / local[..., 2] - 1).abs()[area].median())
+
+    lumps_depth = render.draw(splats, cameras, frame)[1]
+    for name, area in (("disk", under), ("rim", rim)):
+        left, reachable, bad = (error(d, area) for d in (after, best, lumps_depth))
+        print(f"{name}: settled {left:.4f}, best {reachable:.4f}, lumps {bad:.4f}")
+        assert left < reachable + 0.01
+        assert left < bad / 2
+
+    # Away from the disk, settle must not take still ground further from the truth than the
+    # training had it. A pixel it brings closer is no harm, whether a splat of it moved or not.
+    def relative(depth: torch.Tensor) -> torch.Tensor:
+        return (depth / local[..., 2] - 1).abs()
+
+    harmed = float((relative(after) - relative(original) > 0.01)[away].float().mean())
+    print(f"harmed away {harmed:.4f}")
+    assert harmed < 0.02
