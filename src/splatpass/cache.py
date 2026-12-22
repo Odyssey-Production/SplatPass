@@ -99,13 +99,16 @@ def cached(
     folder = work / f"{step}-{step_key}"
     data = folder / f"{step}.pt"
     if data.is_file():
-        return torch.load(data, map_location="cpu", weights_only=True), True
+        try:
+            return torch.load(data, map_location="cpu", weights_only=True), True
+        except Exception as error:
+            raise ValueError(f"cannot read {data}: move it aside and run again") from error
     result = compute()
-    # The folder appears only once complete. An unfinished one is written over, never deleted.
-    part = work / f"{step}-{step_key}.part"
-    part.mkdir(parents=True, exist_ok=True)
-    torch.save(result, part / data.name)
+    folder.mkdir(parents=True, exist_ok=True)
     note = json.dumps(ingredients, indent=2, sort_keys=True)
-    (part / "key.json").write_text(note, encoding="utf-8")
-    part.replace(folder)
+    (folder / "key.json").write_text(note, encoding="utf-8")
+    # The result appears only once complete.
+    part = data.with_suffix(".part")
+    torch.save(result, part)
+    part.replace(data)
     return result, False

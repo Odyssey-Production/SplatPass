@@ -19,7 +19,13 @@ from typing import Any
 import torch
 
 from splatpass import cache
-from splatpass.export import export, frame_numbers, measured_scale, write_camera
+from splatpass.export import (
+    check_measure,
+    export,
+    frame_numbers,
+    measured_scale,
+    write_camera,
+)
 from splatpass.features import find_tracks
 from splatpass.media import Shot, open_shot, read_frames
 from splatpass.motion import find_moving
@@ -49,12 +55,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         log.error("stopped; run the same command again to go on from the last finished step")
         return 130
-    except (ValueError, OSError, RuntimeError, MemoryError) as error:
+    except Exception as error:
         message = str(error).strip().split("\n")[0] or type(error).__name__
         if isinstance(error, (MemoryError, torch.cuda.OutOfMemoryError)):
             message = f"not enough memory: {message}"
-        log.error("error: %s", message)
-        if isinstance(error, RuntimeError) and work.is_dir():
+        expected = isinstance(error, (ValueError, OSError, MemoryError, RuntimeError))
+        log.error("error: %s", message if expected else f"{type(error).__name__}: {message}")
+        if not isinstance(error, (ValueError, OSError, MemoryError)) and work and work.is_dir():
             # A failed build or a fault of ours: the whole report is needed to tell.
             report = work / "error.log"
             report.write_text(traceback.format_exc(), encoding="utf-8")
@@ -78,6 +85,11 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     if not shot_path.exists():
         raise ValueError(f"no file or folder {shot_path}")
     shot = open_shot(shot_path, options.fps)
+    # Every option that can be told wrong now is, before any long step.
+    focal = _focal(options.fov, shot.width)
+    if options.first_frame is not None and options.first_frame < 0:
+        raise ValueError(f"--first-frame must not be below 0, not {options.first_frame}")
+    measure = None if options.measure is None else _measure(options.measure, shot)
     if not torch.cuda.is_available():
         raise RuntimeError("an NVIDIA GPU is needed, and none was found")
     name = _name(shot_path)
@@ -110,14 +122,7 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     numbers = frame_numbers(shot, count, options.first_frame)
     # Told now rather than after the long steps.
     reference = _index(numbers, options.reference_frame)
-    measure = options.measure
-    measured = None if measure is None else _index(numbers, _whole(measure[0]))
-
-    focal = None
-    if options.fov is not None:
-        if not 0 < options.fov < 180:
-            raise ValueError(f"--fov is an angle between 0 and 180 degrees, not {options.fov}")
-        focal = shot.width / 2 / math.tan(math.radians(options.fov) / 2)
+    measured = None if measure is None else _index(numbers, measure[0])
 
     def camera() -> dict[str, Any]:
         cameras, points, _ = solve(tracks, count, shot.width, shot.height, options.pitch, focal)
@@ -148,11 +153,10 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     splats = Splats(**data)
 
     log.info("step %d/%d: export", STEPS, STEPS)
-    _check_space(output, shot, count)
+    _check_space(output, shot, name, numbers)
     scale = None
     if measure is not None and measured is not None:
-        x1, y1, x2, y2, metres = (float(value) for value in measure[1:])
-        scale = measured_scale(cameras, splats, measured, (x1, y1), (x2, y2), metres)
+        scale = measured_scale(cameras, splats, measured, *measure[1:])
     scale = export(cameras, splats, output, name, numbers, reference, scale)
     write_camera(output / f"{name}.usda", cameras, numbers, shot.fps, scale)
     _warn_about_others(output, name, numbers)
@@ -166,7 +170,9 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
 def _name(shot_path: Path) -> str:
     """Name of the shot in file and channel names: a dot would make another layer in the EXR."""
     path = shot_path.resolve()
-    return re.sub(r"[^\w-]", "_", path.name if path.is_dir() else path.stem)
+    stem = path.name if path.is_dir() else path.stem
+    name = re.sub(r"[^\w-]", "_", stem, flags=re.ASCII)
+    return name if name.strip("_") else "shot"
 
 
 def _index(numbers: list[int], number: int | None) -> int | None:
@@ -178,16 +184,35 @@ def _index(numbers: list[int], number: int | None) -> int | None:
     return numbers.index(number)
 
 
-def _whole(text: str) -> int:
+def _focal(fov: float | None, width: int) -> float | None:
+    """Focal length in pixels of a horizontal angle of view."""
+    if fov is None:
+        return None
+    if not 0 < fov < 180:
+        raise ValueError(f"--fov is an angle between 0 and 180 degrees, not {fov}")
+    return width / 2 / math.tan(math.radians(fov) / 2)
+
+
+def _measure(
+    values: list[str], shot: Shot
+) -> tuple[int, tuple[float, float], tuple[float, float], float]:
+    """The frame number, the two pixels and the distance of --measure, checked."""
     try:
-        return int(text)
+        frame = int(values[0])
+        x1, y1, x2, y2, metres = (float(value) for value in values[1:])
     except ValueError:
-        raise ValueError(f"the frame of --measure must be a frame number, not {text}") from None
+        message = "--measure takes a frame number and five numbers, not "
+        raise ValueError(message + " ".join(values)) from None
+    check_measure(shot.width, shot.height, (x1, y1), (x2, y2), metres)
+    return frame, (x1, y1), (x2, y2), metres
 
 
-def _check_space(output: Path, shot: Shot, count: int) -> None:
+def _check_space(output: Path, shot: Shot, name: str, numbers: list[int]) -> None:
     output.mkdir(parents=True, exist_ok=True)
-    needed = BYTES_PER_PIXEL * shot.width * shot.height * count
+    needed = BYTES_PER_PIXEL * shot.width * shot.height * len(numbers)
+    # What this run writes over takes no more room.
+    written = (output / f"{name}.{number:04d}.exr" for number in numbers)
+    needed -= sum(path.stat().st_size for path in written if path.is_file())
     free = shutil.disk_usage(output).free
     if needed > free:
         raise OSError(
