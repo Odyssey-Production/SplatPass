@@ -1,4 +1,4 @@
-"""Types that the steps hand to each other: cameras and tracks."""
+"""Types that the steps hand to each other: cameras, tracks and splats."""
 
 from dataclasses import dataclass
 
@@ -47,3 +47,22 @@ class Tracks:
         """Keep some rows, and renumber the points for a mask of the kept points."""
         number = points.cumsum(0) - 1
         return Tracks(self.frame[rows], number[self.point[rows]], self.xy[rows])
+
+
+@dataclass
+class Splats:
+    """Gaussian splats of the whole shot, as they are drawn."""
+
+    means: Tensor
+    """N x 3, centres in the world."""
+    quats: Tensor
+    """N x 4, unit rotations of the axes, as w, x, y, z."""
+    scales: Tensor
+    """N x 3, size along each axis, in world units."""
+    opacities: Tensor
+    """N, from 0 to 1."""
+    colors: Tensor
+    """N x 3, RGB from 0 to 1, the same from every side."""
+
+    def __len__(self) -> int:
+        return len(self.means)
