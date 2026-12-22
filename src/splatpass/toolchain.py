@@ -4,7 +4,11 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+import torch
 
 VCVARS = Path("VC/Auxiliary/Build/vcvars64.bat")
 
@@ -24,6 +28,53 @@ def build_environment() -> dict[str, str]:
     if sys.platform != "win32" or shutil.which("cl", path=environment["PATH"]):
         return environment
     return _visual_studio(environment)
+
+
+def compile_gsplat(cache: Path) -> None:
+    """Compile and load the GPU kernels of gsplat; the first time takes a few minutes.
+
+    Args:
+        cache: Where the compiled kernels are kept, unless `TORCH_EXTENSIONS_DIR` is set.
+
+    Raises:
+        RuntimeError: A build tool is missing, or the build failed.
+    """
+    from torch.utils import cpp_extension
+
+    saved = dict(os.environ)
+    original = cpp_extension._jit_compile
+    if sys.platform == "win32":
+        # gsplat takes this function when it is imported, so it is replaced before.
+        cpp_extension._jit_compile = _without_gcc_flags(original)
+    try:
+        os.environ.update(build_environment())
+        os.environ.setdefault("TORCH_EXTENSIONS_DIR", str(cache / "torch"))
+        if sys.platform == "win32":
+            os.environ["DISTUTILS_USE_SDK"] = "1"
+        if torch.cuda.is_available():
+            # Compile for the GPU at hand only.
+            major, minor = torch.cuda.get_device_capability()
+            os.environ.setdefault("TORCH_CUDA_ARCH_LIST", f"{major}.{minor}")
+        from gsplat.cuda._backend import _C
+
+        if _C is None:
+            raise RuntimeError("gsplat needs the CUDA toolkit to compile its kernels")
+    finally:
+        cpp_extension._jit_compile = original
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def _without_gcc_flags(compile_function: Callable[..., Any]) -> Callable[..., Any]:
+    """Leave out `-Wno-attributes`, which gsplat passes and MSVC refuses."""
+
+    def compile_without(
+        name: str, sources: list[str], extra_cflags: list[str], *args: Any, **kwargs: Any
+    ) -> Any:
+        flags = [flag for flag in extra_cflags if flag != "-Wno-attributes"]
+        return compile_function(name, sources, flags, *args, **kwargs)
+
+    return compile_without
 
 
 def _visual_studio(environment: dict[str, str]) -> dict[str, str]:
