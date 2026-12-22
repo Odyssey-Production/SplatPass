@@ -1,4 +1,5 @@
 import logging
+import re
 
 import numpy as np
 import OpenEXR
@@ -103,6 +104,44 @@ def test_the_mask_of_st_keeps_what_the_reference_frame_sees(exact, tmp_path) -> 
         lost = float((mask[seen] == 0).float().mean())
         print(f"frame {frame}: {int(seen.sum())} seen pixels, {lost:.4f} masked")
         assert lost < 0.02
+
+
+def test_the_camera_sees_each_world_position_on_its_pixel(exact, tmp_path) -> None:
+    _, cameras, splats, hole = exact
+    numbers = list(range(101, 109))
+    scale = export.export(cameras, splats, tmp_path, "shot", numbers)
+    export.write_camera(tmp_path / "shot.usda", cameras, numbers, 25.0, scale)
+    text = (tmp_path / "shot.usda").read_text(encoding="utf-8")
+
+    def value(key: str) -> float:
+        return float(re.search(rf"{key} = ([-0-9.e+]+)", text)[1])
+
+    assert 'upAxis = "Z"' in text and value("metersPerUnit") == 1
+    assert value("timeCodesPerSecond") == 25 and value("endTimeCode") == 108
+    near, far = (float(v) for v in re.search(r"clippingRange = \((.+), (.+)\)", text).groups())
+    focal, wide, high = (
+        value(k) for k in ("focalLength", "horizontalAperture", "verticalAperture")
+    )
+    assert wide / high == pytest.approx(SIZE[0] / SIZE[1])
+    for frame in (0, 5):
+        row = re.search(rf"\b{numbers[frame]}: \((.+)\),", text)[1]
+        matrix = torch.tensor([float(v) for v in re.findall(r"[-0-9.e+]+", row)]).double()
+        matrix = matrix.reshape(4, 4)
+        _, passes = _channels(tmp_path / f"shot.{numbers[frame]:04d}.exr", "shot")
+        world = torch.from_numpy(np.stack([passes[f"WorldP.{c}"] for c in "XYZ"], -1))
+        world = torch.cat([world, torch.ones_like(world[..., :1])], -1).double()
+        # As USD does: row vectors, the camera looks along -Z with Y up.
+        local = (world @ torch.linalg.inv(matrix))[~hole]
+        depth = -local[..., 2]
+        u = (local[..., 0] / depth * focal / wide + 0.5) * SIZE[0]
+        v = (0.5 - local[..., 1] / depth * focal / high) * SIZE[1]
+        y, x = torch.meshgrid(
+            torch.arange(SIZE[1]) + 0.5, torch.arange(SIZE[0]) + 0.5, indexing="ij"
+        )
+        off = torch.stack([u - x[~hole], v - y[~hole]], -1).norm(dim=-1)
+        print(f"frame {frame}: largest reprojection error {float(off.max()):.5f} px")
+        assert off.max() < 0.05
+        assert near < depth.min() and depth.max() < far
 
 
 def test_frame_numbers(tmp_path) -> None:
