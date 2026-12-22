@@ -47,6 +47,8 @@ def settle(
 ) -> Splats:
     """Put the moving splats near the still scene around them.
 
+    Splats that touch them and stick out of the scene behind are settled with them.
+
     Args:
         frames: Height x width x 3 arrays of 16 bit RGB, one per camera, in order.
         cameras: From the solve, on the device of the splats.
@@ -60,6 +62,8 @@ def settle(
     if not moving.any():
         return splats
     compile_gsplat(cache_folder())
+    with torch.no_grad():
+        moving = moving | _stragglers(cameras, splats, moving)
     still, loose = _take(splats, ~moving), _take(splats, moving)
     images = torch.from_numpy(np.stack([(frame >> 8).astype(np.uint8) for frame in frames]))
     with torch.no_grad():
@@ -68,6 +72,58 @@ def settle(
         log.warning("settle: no still scene around what moves; the moving splats are left as is")
         return splats
     return _refine(images, cameras, still, loose, anchor, steps)
+
+
+def _stragglers(cameras: Cameras, splats: Splats, moving: Tensor) -> Tensor:
+    """Splats not found moving, but touching what moves and floating in front of the scene behind.
+
+    Slow dust leaves such lumps. A splat is taken when it floats in most of the frames that see it
+    next to a moving area.
+    """
+    still = _take(splats, ~moving)
+    flags = moving.to(splats.means)[:, None]
+    reach = max(9, cameras.width // 60) | 1
+    near = torch.zeros(len(splats), device=moving.device)
+    floating = torch.zeros_like(near)
+    for frame in range(0, len(cameras), max(1, len(cameras) // 32)):
+        _, known, carried = _carried(cameras, splats, still, flags, frame, reach)
+        if carried is None:
+            continue
+        pixel, depth = cameras.project(frame, splats.means.to(cameras.center))
+        column, row = pixel.floor().long().unbind(1)
+        seen = (depth > 0) & (column >= 0) & (column < cameras.width)
+        seen &= (row >= 0) & (row < cameras.height)
+        row, column = row.clamp(0, cameras.height - 1), column.clamp(0, cameras.width - 1)
+        seen &= ~known[row, column]
+        near += seen
+        floating += seen & (depth < carried[row, column] * (1 - 2 * BAND))
+    found = ~moving & (floating > near / 2)
+    log.info("settle: %d more splats float beside what moves", int(found.sum()))
+    return found
+
+
+def _carried(
+    cameras: Cameras,
+    splats: Splats,
+    still: Splats,
+    flags: Tensor,
+    frame: int,
+    margin: int,
+) -> tuple[Tensor, Tensor, Tensor | None]:
+    """The depth of the still scene carried across the moving areas of one frame.
+
+    Returns the share of moving splats in each pixel, the still pixels that were used, which keep
+    a margin around the moving ones, and the carried depth: None when too little is still.
+    """
+    share = draw(splats, cameras, frame, flags)[0][..., 0]
+    _, around, alpha, _ = draw(still, cameras, frame)
+    known = ~(_dilate((share > 0.1).to(share), margin) > 0) & (alpha > 0.9)
+    if known.float().mean() < MIN_STILL:
+        return share, known, None
+    # One over the depth is linear across the picture for a flat surface. What stands in front of
+    # the scene behind, like a near ridge, is not carried across what is behind it.
+    nearness = torch.where(known, 1 / around, 0.0)
+    return share, known, 1 / _fill(nearness, known & ~_in_front(nearness, known))
 
 
 @dataclass
@@ -108,19 +164,11 @@ def _place(
         seen &= (row >= 0) & (row < cameras.height)
         if not seen.any():
             continue
-        share = draw(splats, cameras, frame, flags)[0][..., 0]
-        _, around, alpha, _ = draw(still, cameras, frame)
         # The rim of a moving area is as unsure as the area: keep away from it.
-        near_moving = max_pool2d(share[None], 9, stride=1, padding=4)[0] > 0.1
-        known = ~near_moving & (alpha > 0.9)
+        share, known, carried = _carried(cameras, splats, still, flags, frame, 9)
         least_still = min(least_still, float(known.float().mean()))
-        if known.float().mean() < MIN_STILL:
+        if carried is None:
             continue
-        # One over the depth is linear across the picture for a flat surface. What stands in
-        # front of the scene behind, like a near ridge, is not carried across what is behind it.
-        nearness = torch.where(known, 1 / around, 0.0)
-        behind = known & ~_in_front(nearness, known)
-        carried = 1 / _fill(nearness, behind)
         # Measured on the moving area without the margin above, so that its rim splats are at 0.
         inside = _inside(share <= 0.1)
         anchor.placed |= seen

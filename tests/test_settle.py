@@ -72,7 +72,14 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
     lumps = torch.where(moving[:, None], eye + (splats.means - eye) * 0.8, splats.means)
     trained = splats
     splats = Splats(lumps, splats.quats, splats.scales, splats.opacities, splats.colors)
-    settled = settle.settle(images, cameras, splats, moving, steps=1000)
+    # Part of the lumps is not reported, as when dust is too slow to be seen moving.
+    missed = moving & (torch.rand(len(splats), device="cuda") < 0.2)
+    found = settle._stragglers(cameras, splats, moving & ~missed)
+    caught, others = int((found & missed).sum()), int((found & ~moving).sum())
+    print(f"stragglers: {caught} of {int(missed.sum())} missed, {others} others")
+    assert (found & missed).sum() > 0.8 * missed.sum()
+    assert (found & ~moving).sum() < 0.02 * len(splats)
+    settled = settle.settle(images, cameras, splats, moving & ~missed, steps=1000)
 
     frame = 8
     local = (shot.positions[frame] * SCALE - cameras.center[frame]) @ cameras.rotation[frame].T
