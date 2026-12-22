@@ -46,13 +46,14 @@ def test_a_slow_area_counts_only_where_it_touches_a_fast_one() -> None:
 
 def _find(still: bool) -> tuple[float, float]:
     """Share of the moving pixels that are marked, and share of the still pixels."""
-    shot = make_shot(width=640, height=360, frames=24, device="cuda", still=still)
+    shot = make_shot(width=960, height=540, frames=24, device="cuda", still=still)
     images = [(image * 65535).round().cpu().numpy().astype(np.uint16) for image in shot.images]
-    cameras = Cameras(640, 360, shot.focal, shot.rotation, shot.center * SCALE)
+    cameras = Cameras(960, 540, shot.focal, shot.rotation, shot.center * SCALE)
     seen = shot.positions.reshape(-1, 3).cpu() * SCALE
     random = torch.Generator().manual_seed(0)
     points = seen[torch.randperm(len(seen), generator=random)[:4000]].cuda()
-    splats = train.train(images, cameras, points, steps=2000)
+    # On a smaller picture or with less training, the noise of a still scene joins into areas.
+    splats = train.train(images, cameras, points, steps=10_000)
     moving = motion.find_moving(images, cameras, splats)
     frame = 12
     flags = moving.float()[:, None].repeat(1, 3)
