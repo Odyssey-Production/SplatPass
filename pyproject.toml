@@ -20,6 +20,9 @@ dependencies = [
     "torch==2.8.0",
 ]
 
+[project.scripts]
+splatpass = "splatpass.cli:main"
+
 [dependency-groups]
 dev = ["mypy>=1.13", "pytest>=8.3", "ruff>=0.8"]
 

@@ -1,10 +1,12 @@
 """The environment in which the GPU code is compiled."""
 
 import os
+import platform
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -48,13 +50,15 @@ def compile_gsplat(cache: Path) -> None:
         cpp_extension._jit_compile = _without_gcc_flags(original)
     try:
         os.environ.update(build_environment())
-        os.environ.setdefault("TORCH_EXTENSIONS_DIR", str(cache / "torch"))
         if sys.platform == "win32":
             os.environ["DISTUTILS_USE_SDK"] = "1"
+        arch = "none"
         if torch.cuda.is_available():
             # Compile for the GPU at hand only.
             major, minor = torch.cuda.get_device_capability()
             os.environ.setdefault("TORCH_CUDA_ARCH_LIST", f"{major}.{minor}")
+            arch = f"{major}{minor}"
+        os.environ.setdefault("TORCH_EXTENSIONS_DIR", str(cache / _kernel_folder(arch)))
         from gsplat.cuda._backend import _C
 
         if _C is None:
@@ -63,6 +67,12 @@ def compile_gsplat(cache: Path) -> None:
         cpp_extension._jit_compile = original
         os.environ.clear()
         os.environ.update(saved)
+
+
+def _kernel_folder(arch: str) -> str:
+    # One folder for everything compiled kernels depend on, so that none is loaded where it cannot.
+    python = "".join(platform.python_version_tuple()[:2])
+    return f"gsplat-{version('gsplat')}-torch{torch.__version__}-py{python}-sm{arch}"
 
 
 def _without_gcc_flags(compile_function: Callable[..., Any]) -> Callable[..., Any]:

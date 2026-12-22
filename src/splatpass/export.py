@@ -157,6 +157,27 @@ def _write(path: Path, header: dict, channels: dict) -> None:
     part.replace(path)
 
 
+def check_measure(
+    width: int,
+    height: int,
+    first: tuple[float, float],
+    second: tuple[float, float],
+    metres: float,
+) -> None:
+    """Refuse a measure that cannot be used, before anything is computed.
+
+    Raises:
+        ValueError: A pixel or the distance cannot be used.
+    """
+    if not 0 < metres < float("inf"):
+        raise ValueError(f"the distance must be a number of metres above 0, not {metres}")
+    for x, y in (first, second):
+        if not (0 <= x < width and 0 <= y < height):
+            raise ValueError(f"the pixel {x}, {y} is outside the picture of {width} x {height}")
+    if math.dist(first, second) < MEASURE_APART:
+        raise ValueError(f"the two pixels must be at least {MEASURE_APART} apart")
+
+
 @torch.no_grad()
 def measured_scale(
     cameras: Cameras,
@@ -179,16 +200,9 @@ def measured_scale(
     Raises:
         ValueError: The frame, a pixel or the distance cannot be used.
     """
-    if not 0 < metres < float("inf"):
-        raise ValueError(f"the distance must be a number of metres above 0, not {metres}")
     if not 0 <= frame < len(cameras):
         raise ValueError(f"no frame {frame} in a shot of {len(cameras)}")
-    for x, y in (first, second):
-        if not (0 <= x < cameras.width and 0 <= y < cameras.height):
-            size = f"{cameras.width} x {cameras.height}"
-            raise ValueError(f"the pixel {x}, {y} is outside the picture of {size}")
-    if math.dist(first, second) < MEASURE_APART:
-        raise ValueError(f"the two pixels must be at least {MEASURE_APART} apart")
+    check_measure(cameras.width, cameras.height, first, second, metres)
     compile_gsplat(cache_folder())
     cameras = _on(cameras, splats.means.device)
     _, depth, alpha, _ = draw(splats, cameras, frame)

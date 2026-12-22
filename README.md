@@ -36,6 +36,15 @@ Scale and axes are relative, not metres.
 The first run downloads [PopSift](https://github.com/alicevision/popsift) and compiles it, once, at a
 pinned commit. The result is kept in the cache folder of the user, or in `SPLATPASS_CACHE` if it is set.
 
+## Use
+
+```shell
+uv run splatpass run <shot> <output folder>
+```
+
+`<shot>` is a video or a folder of pictures. `uv run splatpass run --help` lists the options. Each
+step keeps its result in `<output folder>/work`, so that a run that stopped goes on from there.
+
 ## Contributing
 
 The code format, the checks and the way pull requests are reviewed and merged are in

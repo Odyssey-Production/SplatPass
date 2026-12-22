@@ -1,0 +1,271 @@
+"""The command line: `splatpass run <shot> <output folder>`.
+
+The steps run in order. Each result is kept in the work folder, so that a run that stopped, or that
+is started again with other export options, does not compute it twice.
+"""
+
+import argparse
+import logging
+import math
+import re
+import shutil
+import sys
+import time
+import traceback
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from splatpass import cache
+from splatpass.export import (
+    check_measure,
+    export,
+    frame_numbers,
+    measured_scale,
+    write_camera,
+)
+from splatpass.features import find_tracks
+from splatpass.media import Shot, open_shot, read_frames
+from splatpass.motion import find_moving
+from splatpass.scene import Cameras, Splats, Tracks
+from splatpass.settle import settle
+from splatpass.solve import solve
+from splatpass.train import train
+
+log = logging.getLogger("splatpass")
+
+BYTES_PER_PIXEL = 35
+"""Size of the written passes, measured on a real shot: 72 MB for a frame of 1920 x 1080."""
+STEPS = 6
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    """Run the command and return its exit code: 0, 1 for an error, 130 when interrupted."""
+    options = _parser().parse_args(arguments)
+    # On the logger of the package only, so that whoever calls this keeps their own handlers.
+    package = logging.getLogger("splatpass")
+    handler = logging.StreamHandler()
+    package.addHandler(handler)
+    package.setLevel(logging.INFO)
+    work = options.work or options.output / "work"
+    try:
+        run(options.shot, options.output, work, options)
+    except KeyboardInterrupt:
+        log.error("stopped; run the same command again to go on from the last finished step")
+        return 130
+    except Exception as error:
+        message = str(error).strip().split("\n")[0] or type(error).__name__
+        if isinstance(error, (MemoryError, torch.cuda.OutOfMemoryError)):
+            message = f"not enough memory: {message}"
+        expected = isinstance(error, (ValueError, OSError, MemoryError, RuntimeError))
+        log.error("error: %s", message if expected else f"{type(error).__name__}: {message}")
+        if not isinstance(error, (ValueError, OSError, MemoryError)) and work and work.is_dir():
+            # A failed build or a fault of ours: the whole report is needed to tell.
+            report = work / "error.log"
+            report.write_text(traceback.format_exc(), encoding="utf-8")
+            log.error("details in %s", report)
+        return 1
+    finally:
+        package.removeHandler(handler)
+    return 0
+
+
+def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) -> None:
+    """Make the passes and the camera of one shot.
+
+    Args:
+        shot_path: Video file or folder of pictures.
+        output: Where the EXR files and the camera go.
+        work: Where the result of each step is kept.
+        options: As parsed from the command line.
+    """
+    started = time.monotonic()
+    if not shot_path.exists():
+        raise ValueError(f"no file or folder {shot_path}")
+    shot = open_shot(shot_path, options.fps)
+    # Every option that can be told wrong now is, before any long step.
+    focal = _focal(options.fov, shot.width)
+    if options.first_frame is not None and options.first_frame < 0:
+        raise ValueError(f"--first-frame must not be below 0, not {options.first_frame}")
+    measure = None if options.measure is None else _measure(options.measure, shot)
+    if not torch.cuda.is_available():
+        raise RuntimeError("an NVIDIA GPU is needed, and none was found")
+    name = _name(shot_path)
+    work.mkdir(parents=True, exist_ok=True)
+    files = shot.images if shot.path.is_dir() else [shot.path]
+
+    def step(
+        number: int,
+        title: str,
+        module: str,
+        previous: str,
+        settings: dict[str, Any],
+        compute: Callable[[], dict[str, Any]],
+    ) -> tuple[dict[str, Any], str]:
+        log.info("step %d/%d: %s", number, STEPS, title)
+        made_of = cache.key(module, previous, settings)
+        result, read = cache.cached(work, title, made_of, compute)
+        if read:
+            log.info("%s: from the work folder", title)
+        moved = {k: v.cuda() if isinstance(v, torch.Tensor) else v for k, v in result.items()}
+        return moved, made_of[0]
+
+    def find() -> dict[str, Any]:
+        tracks, count = find_tracks(read_frames(shot))
+        return {"frame": tracks.frame, "point": tracks.point, "xy": tracks.xy, "count": count}
+
+    data, key = step(1, "tracks", "features", cache.input_key(files), {}, find)
+    count = data["count"]
+    tracks = Tracks(data["frame"], data["point"], data["xy"])
+    numbers = frame_numbers(shot, count, options.first_frame)
+    # Told now rather than after the long steps.
+    reference = _index(numbers, options.reference_frame)
+    measured = None if measure is None else _index(numbers, measure[0])
+
+    def camera() -> dict[str, Any]:
+        cameras, points, _ = solve(tracks, count, shot.width, shot.height, options.pitch, focal)
+        lens = {"focal": float(cameras.focal)}
+        return lens | {"rotation": cameras.rotation, "center": cameras.center, "points": points}
+
+    chosen = {"focal": focal, "pitch": options.pitch}
+    data, key = step(2, "camera", "solve", key, chosen, camera)
+    cameras = Cameras(shot.width, shot.height, data["focal"], data["rotation"], data["center"])
+    points = data["points"]
+
+    def training() -> dict[str, Any]:
+        return vars(train(read_frames(shot), cameras, points))
+
+    data, key = step(3, "splats", "train", key, {}, training)
+    splats = Splats(**data)
+
+    def motion() -> dict[str, Any]:
+        return {"moving": find_moving(read_frames(shot), cameras, splats)}
+
+    data, key = step(4, "motion", "motion", key, {}, motion)
+    moving = data["moving"]
+
+    def settling() -> dict[str, Any]:
+        return vars(settle(read_frames(shot), cameras, splats, moving))
+
+    data, key = step(5, "settled", "settle", key, {}, settling)
+    splats = Splats(**data)
+
+    log.info("step %d/%d: export", STEPS, STEPS)
+    _check_space(output, shot, name, numbers)
+    scale = None
+    if measure is not None and measured is not None:
+        scale = measured_scale(cameras, splats, measured, *measure[1:])
+    scale = export(cameras, splats, output, name, numbers, reference, scale)
+    write_camera(output / f"{name}.usda", cameras, numbers, shot.fps, scale)
+    _warn_about_others(output, name, numbers)
+    angle = math.degrees(2 * math.atan(shot.width / 2 / cameras.focal))
+    seconds = time.monotonic() - started
+    log.info("lens: %.1f degrees across", angle)
+    log.info("passes and camera in %s", output.resolve())
+    log.info("done in %d min %d s", *divmod(round(seconds), 60))
+
+
+def _name(shot_path: Path) -> str:
+    """Name of the shot in file and channel names: a dot would make another layer in the EXR."""
+    path = shot_path.resolve()
+    stem = path.name if path.is_dir() else path.stem
+    name = re.sub(r"[^\w-]", "_", stem, flags=re.ASCII)
+    return name if name.strip("_") else "shot"
+
+
+def _index(numbers: list[int], number: int | None) -> int | None:
+    """Index of the frame with a written number."""
+    if number is None:
+        return None
+    if number not in numbers:
+        raise ValueError(f"no frame {number}: the frames are {numbers[0]} to {numbers[-1]}")
+    return numbers.index(number)
+
+
+def _focal(fov: float | None, width: int) -> float | None:
+    """Focal length in pixels of a horizontal angle of view."""
+    if fov is None:
+        return None
+    if not 0 < fov < 180:
+        raise ValueError(f"--fov is an angle between 0 and 180 degrees, not {fov}")
+    return width / 2 / math.tan(math.radians(fov) / 2)
+
+
+def _measure(
+    values: list[str], shot: Shot
+) -> tuple[int, tuple[float, float], tuple[float, float], float]:
+    """The frame number, the two pixels and the distance of --measure, checked."""
+    try:
+        frame = int(values[0])
+        x1, y1, x2, y2, metres = (float(value) for value in values[1:])
+    except ValueError:
+        message = "--measure takes a frame number and five numbers, not "
+        raise ValueError(message + " ".join(values)) from None
+    check_measure(shot.width, shot.height, (x1, y1), (x2, y2), metres)
+    return frame, (x1, y1), (x2, y2), metres
+
+
+def _check_space(output: Path, shot: Shot, name: str, numbers: list[int]) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    needed = BYTES_PER_PIXEL * shot.width * shot.height * len(numbers)
+    # What this run writes over takes no more room.
+    written = (output / f"{name}.{number:04d}.exr" for number in numbers)
+    needed -= sum(path.stat().st_size for path in written if path.is_file())
+    free = shutil.disk_usage(output).free
+    if needed > free:
+        raise OSError(
+            f"the passes need about {needed / 1e9:.1f} GB and {output} has {free / 1e9:.1f} GB free"
+        )
+
+
+def _warn_about_others(output: Path, name: str, numbers: list[int]) -> None:
+    written = {f"{name}.{number:04d}.exr" for number in numbers}
+    others = sorted(p.name for p in output.glob(f"{name}.*.exr") if p.name not in written)
+    if others:
+        message = "%s also holds %d EXR of this shot that this run did not write, such as %s"
+        log.warning(message + ": they are left as they are", output, len(others), others[0])
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="splatpass", description="Compositing passes from one shot, with Gaussian splats."
+    )
+    commands = parser.add_subparsers(required=True)
+    run_command = commands.add_parser("run", help="make the passes and the camera of a shot")
+    add = run_command.add_argument
+    add("shot", type=Path, help="video file, or folder of PNG, JPEG or TIFF pictures")
+    add("output", type=Path, help="folder for the EXR files and the USD camera")
+    add("--fps", type=float, help="frames per second, instead of the rate of the file")
+    add(
+        "--fov",
+        type=float,
+        metavar="DEGREES",
+        help="horizontal angle of view when known: 2 atan(aperture / (2 focal length))",
+    )
+    add(
+        "--pitch",
+        type=float,
+        metavar="DEGREES",
+        help="how much the camera looks down, when the shot does not show it",
+    )
+    add("--first-frame", type=int, metavar="N", help="number of the first frame")
+    add(
+        "--reference-frame",
+        type=int,
+        metavar="N",
+        help="number of the frame that ST points into; the middle one by default",
+    )
+    add(
+        "--measure",
+        nargs=6,
+        metavar=("FRAME", "X1", "Y1", "X2", "Y2", "METRES"),
+        help="real units: two pixels of a frame, from its bottom left, and their distance",
+    )
+    add("--work", type=Path, help="where each step keeps its result; <output>/work by default")
+    return parser
+
+
+if __name__ == "__main__":
+    sys.exit(main())
