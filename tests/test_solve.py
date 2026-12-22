@@ -82,7 +82,7 @@ def test_world_z_of_a_camera_that_looks_down(
     turn = rotation_from_vector(torch.tensor([[0.4, -1.1, 2.0]], dtype=torch.float64))[0]
     axes = level_axes(rotation @ turn, pitch)
     assert _up_error(rotation @ turn @ axes.T, rotation) == pytest.approx(error, abs=0.1)
-    assert ("give `pitch`" in caplog.text) == (error > 0)
+    assert ("give --pitch" in caplog.text) == (error > 0)
 
 
 @pytest.mark.parametrize("noise", [0.2, 1.0])
@@ -108,9 +108,11 @@ def test_the_solve_runs_on_the_gpu() -> None:
 
 
 def _lens_range(log: str) -> tuple[float, float]:
-    found = re.search(r"lenses that explain the shot: (\d+) to (\d+) px", log)
+    """The range told in the log, as focal lengths."""
+    found = re.search(r"lenses that explain the shot: ([\d.]+) to ([\d.]+) degrees", log)
     assert found
-    return float(found[1]), float(found[2])
+    narrow, wide = (math.radians(float(angle)) for angle in found.groups())
+    return WIDTH / 2 / math.tan(wide / 2), WIDTH / 2 / math.tan(narrow / 2)
 
 
 def test_drifting_tracks_leave_the_true_lens_in_the_range(caplog: pytest.LogCaptureFixture) -> None:
@@ -137,7 +139,7 @@ def test_without_a_turn_the_lens_is_poorly_told(caplog: pytest.LogCaptureFixture
     solve(tracks, FRAMES, WIDTH, HEIGHT, PITCH)
     low, high = _lens_range(caplog.text)
     assert low < FOCAL < high
-    assert re.search(r"poorly.*angle of view of \d+ degrees.*1663 for 60", caplog.text)
+    assert re.search(r"poorly.*of \d+ to \d+ degrees.*Found: \d+ degrees.*with --fov", caplog.text)
     cameras, solved, _ = solve(tracks, FRAMES, WIDTH, HEIGHT, PITCH, focal=FOCAL)
     assert cameras.focal == FOCAL
     assert _path_error(cameras.center, center) < 0.01
