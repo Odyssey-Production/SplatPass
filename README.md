@@ -26,6 +26,11 @@ Scale and axes are relative, not metres.
 - [uv](https://docs.astral.sh/uv/), FFmpeg
 - CUDA toolkit 12.x and a C++ compiler (MSVC on Windows), to build the GPU kernels at first use
 
+## Contributing
+
+The code format, the checks and the way pull requests are reviewed and merged are in
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 [Apache 2.0](LICENSE). Third-party work is listed in [CREDITS.md](CREDITS.md).
