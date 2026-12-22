@@ -4,6 +4,10 @@
 
 Turn one continuous video shot into 32-bit compositing passes with Gaussian splats.
 
+<p align="center"><a href="docs/images/passes.webp"><img src="docs/images/passes.webp" width="100%" alt="One shot and its passes, side by side: source, WorldP, Depth, Normal, ST, Opacity and motion"></a></p>
+
+An AI-generated shot and its passes. `Depth` is shown with near in white. Motion is what the tool found moving: an internal step, not an output. Click the picture to see it larger.
+
 > **Status: in development.** Nothing is usable yet. The design is in [docs/design.md](docs/design.md).
 
 **Input:** one shot. The camera is unknown, but it must travel: a camera that only turns shows no depth.
