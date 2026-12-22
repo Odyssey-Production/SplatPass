@@ -330,7 +330,7 @@ def level_axes(rotation: Tensor, pitch: float | None) -> Tensor:
         if pitch is None:
             log.warning(
                 "the camera does not pan enough to show which way is up: it is taken as looking "
-                "at the horizon. If it looks down or up, give `pitch`, in degrees down"
+                "at the horizon. If it looks down or up, give --pitch, in degrees down"
             )
         x = right.mean(0)
         angle = math.radians(pitch or 0.0)
@@ -348,11 +348,9 @@ def _view_angle(focal: float, width: int) -> float:
 
 def _lens_advice(found: float, width: int) -> str:
     """What was found and how to choose the lens, for someone who does not know it."""
-    usual = width / (2 * math.tan(math.radians(60 / 2)))
     return (
-        f"Found: {found:.0f} px, a horizontal angle of view of {_view_angle(found, width):.0f} "
-        f"degrees. To choose the lens, run again with its focal length in pixels, "
-        f"width / (2 tan(angle / 2)): {usual:.0f} for 60 degrees on this picture"
+        f"Found: {_view_angle(found, width):.0f} degrees. If you know the angle of view, "
+        "give it with --fov"
     )
 
 
@@ -455,13 +453,14 @@ def solve(
                 f"{MAX_FOCAL:g} picture widths. {_lens_advice(found, width)}"
             )
         low, high = _lens_range(state, fitted, unit)
-        log.info("lenses that explain the shot: %.0f to %.0f px", low, high)
+        # The longest lens sees the narrowest angle.
+        narrow, wide = _view_angle(high, width), _view_angle(low, width)
+        log.info("lenses that explain the shot: %.1f to %.1f degrees across", narrow, wide)
         if high / low > 1 + WIDE_LENS_RANGE:
             log.warning(
-                "the shot tells the focal length poorly: %.0f to %.0f px explain it about as well, "
-                "a horizontal angle of view of %.0f to %.0f degrees. A camera that travels "
-                "without turning does that. %s",
-                *(low, high, _view_angle(high, width), _view_angle(low, width)),
+                "the shot tells the focal length poorly: angles of view of %.0f to %.0f degrees "
+                "explain it about as well. A camera that travels without turning does that. %s",
+                *(narrow, wide),
                 _lens_advice(found, width),
             )
     axes = level_axes(state.rotation, pitch)

@@ -9,8 +9,11 @@ opacity.
 
 import logging
 import math
+import os
 import re
+from collections import deque
 from collections.abc import Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +36,8 @@ APERTURE = 36.0
 """Width of the film of the USD camera; only its ratio to the focal length matters."""
 MEASURE_APART = 10
 """Least distance in pixels between the two points of a measure: closer, a pixel of error counts."""
+WRITERS = 8
+"""Most threads that compress and write files, and never more than half of the processors."""
 HIDDEN = 0.02
 """A point this share deeper than what the reference frame sees there is hidden in it."""
 PERCENTILES = (1, 99)
@@ -110,33 +115,46 @@ def export(
         "splatpassOrigin": np.array(scale.origin, np.float32),
     }
     folder.mkdir(parents=True, exist_ok=True)
-    for frame, number in enumerate(numbers):
-        _, depth, alpha, _ = draw(splats, cameras, frame)
-        axes = facing_axes(splats, cameras.center[frame])
-        covered = (alpha > 0)[..., None]
-        normal = normalize(draw(splats, cameras, frame, axes)[0], dim=-1) * covered
-        world = _world(cameras, frame, depth)
-        st, mask = _st(cameras, reference, world, alpha, *seen, same=frame == reference)
-        passes = {
-            "WorldP": ("XYZ", (world - origin) * scale.factor * covered),
-            "Depth": ("Z", (depth * scale.factor)[..., None] * covered),
-            "Normal": ("xyz", normal),
-            "ST": (("S", "T"), st),
-            "ST.": (("mask",), mask[..., None]),
-            "Opacity": ("A", alpha[..., None]),
-        }
-        channels = {
-            f"{name}.{title.rstrip('.')}.{channel}": values[..., i].float().cpu().numpy().copy()
-            for title, (letters, values) in passes.items()
-            for i, channel in enumerate(letters)
-        }
-        path = folder / f"{name}.{number:04d}.exr"
-        part = path.with_suffix(".part")
-        with OpenEXR.File(header, channels) as file:
-            file.write(str(part))
-        part.replace(path)
-        log.info("export: %d/%d", frame + 1, count)
+    writers = max(1, min(WRITERS, (os.cpu_count() or 1) // 2))
+    waiting: deque[Future[None]] = deque()
+    with ThreadPoolExecutor(writers) as pool:
+        for frame, number in enumerate(numbers):
+            _, depth, alpha, _ = draw(splats, cameras, frame)
+            axes = facing_axes(splats, cameras.center[frame])
+            covered = (alpha > 0)[..., None]
+            normal = normalize(draw(splats, cameras, frame, axes)[0], dim=-1) * covered
+            world = _world(cameras, frame, depth)
+            st, mask = _st(cameras, reference, world, alpha, *seen, same=frame == reference)
+            passes = {
+                "WorldP": ("XYZ", (world - origin) * scale.factor * covered),
+                "Depth": ("Z", (depth * scale.factor)[..., None] * covered),
+                "Normal": ("xyz", normal),
+                "ST": (("S", "T"), st),
+                "ST.": (("mask",), mask[..., None]),
+                "Opacity": ("A", alpha[..., None]),
+            }
+            channels = {
+                f"{name}.{title.rstrip('.')}.{channel}": values[..., i].float().cpu().numpy().copy()
+                for title, (letters, values) in passes.items()
+                for i, channel in enumerate(letters)
+            }
+            path = folder / f"{name}.{number:04d}.exr"
+            waiting.append(pool.submit(_write, path, header, channels))
+            # Only so many frames are held in memory; the error of a thread is raised here.
+            if len(waiting) > writers:
+                waiting.popleft().result()
+            log.info("export: %d/%d", frame + 1, count)
+        for written in waiting:
+            written.result()
     return scale
+
+
+def _write(path: Path, header: dict, channels: dict) -> None:
+    # Under another name first: a stopped run never leaves half a file.
+    part = path.with_suffix(".part")
+    with OpenEXR.File(header, channels) as file:
+        file.write(str(part))
+    part.replace(path)
 
 
 def check_measure(
