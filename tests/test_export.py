@@ -144,6 +144,52 @@ def test_the_camera_sees_each_world_position_on_its_pixel(exact, tmp_path) -> No
         assert near < depth.min() and depth.max() < far
 
 
+def test_a_measure_gives_the_passes_in_metres(exact, tmp_path) -> None:
+    shot, cameras, splats, _ = exact
+    # Two pixels of frame 2, counted from the bottom left.
+    first, second = (100.5, 40.5), (220.5, 90.5)
+    a = shot.positions[2][SIZE[1] - 1 - 40, 100]
+    b = shot.positions[2][SIZE[1] - 1 - 90, 220]
+    metres = 2 * float((a - b).norm())
+    scale = export.measured_scale(cameras, splats, 2, first, second, metres)
+    assert scale.factor == pytest.approx(2, rel=1e-5)
+    assert export.export(cameras, splats, tmp_path, "shot", range(8), scale=scale) == scale
+    _, passes = _channels(tmp_path / "shot.0002.exr", "shot")
+    world = np.stack([passes[f"WorldP.{c}"] for c in "XYZ"], -1)
+    near, far = world[SIZE[1] - 41, 100], world[SIZE[1] - 91, 220]
+    assert np.abs(near).max() < 1e-4
+    assert np.linalg.norm(far - near) == pytest.approx(metres, rel=1e-5)
+
+
+@pytest.mark.parametrize(
+    "frame, first, second, metres, message",
+    [
+        (0, (100, 40), (220, 90), 0.0, "above 0"),
+        (0, (100, 40), (220, 90), float("nan"), "above 0"),
+        (8, (100, 40), (220, 90), 1.0, "no frame"),
+        (0, (100, 40), (320, 90), 1.0, "outside"),
+        (0, (100, 40), (104, 43), 1.0, "apart"),
+        # The hole of the synthetic depth is at the top left.
+        (0, (5, 175), (220, 90), 1.0, "Opacity"),
+    ],
+)
+def test_a_measure_that_cannot_be_used_is_refused(
+    exact, frame, first, second, metres, message
+) -> None:
+    _, cameras, splats, _ = exact
+    with pytest.raises(ValueError, match=message):
+        export.measured_scale(cameras, splats, frame, first, second, metres)
+
+
+def test_a_file_that_cannot_be_written_stops_the_export(exact, tmp_path) -> None:
+    _, cameras, splats, _ = exact
+    # A folder where a file must go.
+    (tmp_path / "shot.0003.exr").mkdir()
+    (tmp_path / "shot.0003.exr" / "kept").touch()
+    with pytest.raises(OSError):
+        export.export(cameras, splats, tmp_path, "shot", range(8))
+
+
 def test_frame_numbers(tmp_path) -> None:
     for number in (8, 9, 10):
         (tmp_path / f"plate_v2.{number:03d}.png").touch()

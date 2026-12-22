@@ -8,8 +8,12 @@ opacity.
 """
 
 import logging
+import math
+import os
 import re
+from collections import deque
 from collections.abc import Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +34,10 @@ log = logging.getLogger(__name__)
 VIDEO_FIRST_FRAME = 1001
 APERTURE = 36.0
 """Width of the film of the USD camera; only its ratio to the focal length matters."""
+MEASURE_APART = 10
+"""Least distance in pixels between the two points of a measure: closer, a pixel of error counts."""
+WRITERS = 8
+"""Most threads that compress and write files, and never more than half of the processors."""
 HIDDEN = 0.02
 """A point this share deeper than what the reference frame sees there is hidden in it."""
 PERCENTILES = (1, 99)
@@ -71,6 +79,7 @@ def export(
     name: str,
     numbers: Sequence[int],
     reference: int | None = None,
+    scale: Scale | None = None,
 ) -> Scale:
     """Write `<name>.<number>.exr` for every camera.
 
@@ -81,6 +90,7 @@ def export(
         name: Name of the shot, first part of the file and channel names.
         numbers: Number of every frame, from `frame_numbers`.
         reference: Index of the frame that ST points into; the middle one by default.
+        scale: From `measured_scale`, for real units; by default the scene spans about 0 to 1.
 
     Returns:
         The scale applied to positions and depths, for the camera file.
@@ -94,14 +104,8 @@ def export(
         raise ValueError(f"{len(numbers)} frame numbers, reference {reference}: {count} frames")
     compile_gsplat(cache_folder())
     device = splats.means.device
-    cameras = Cameras(
-        cameras.width,
-        cameras.height,
-        cameras.focal,
-        cameras.rotation.to(device, torch.float32),
-        cameras.center.to(device, torch.float32),
-    )
-    scale = _scale(cameras, splats)
+    cameras = _on(cameras, device)
+    scale = scale or _scale(cameras, splats)
     origin = torch.tensor(scale.origin, device=device)
     seen = draw(splats, cameras, reference)[1:3]
     header = {
@@ -111,33 +115,92 @@ def export(
         "splatpassOrigin": np.array(scale.origin, np.float32),
     }
     folder.mkdir(parents=True, exist_ok=True)
-    for frame, number in enumerate(numbers):
-        _, depth, alpha, _ = draw(splats, cameras, frame)
-        axes = facing_axes(splats, cameras.center[frame])
-        covered = (alpha > 0)[..., None]
-        normal = normalize(draw(splats, cameras, frame, axes)[0], dim=-1) * covered
-        world = _world(cameras, frame, depth)
-        st, mask = _st(cameras, reference, world, alpha, *seen, same=frame == reference)
-        passes = {
-            "WorldP": ("XYZ", (world - origin) * scale.factor * covered),
-            "Depth": ("Z", (depth * scale.factor)[..., None] * covered),
-            "Normal": ("xyz", normal),
-            "ST": (("S", "T"), st),
-            "ST.": (("mask",), mask[..., None]),
-            "Opacity": ("A", alpha[..., None]),
-        }
-        channels = {
-            f"{name}.{title.rstrip('.')}.{channel}": values[..., i].float().cpu().numpy().copy()
-            for title, (letters, values) in passes.items()
-            for i, channel in enumerate(letters)
-        }
-        path = folder / f"{name}.{number:04d}.exr"
-        part = path.with_suffix(".part")
-        with OpenEXR.File(header, channels) as file:
-            file.write(str(part))
-        part.replace(path)
-        log.info("export: %d/%d", frame + 1, count)
+    writers = max(1, min(WRITERS, (os.cpu_count() or 1) // 2))
+    waiting: deque[Future[None]] = deque()
+    with ThreadPoolExecutor(writers) as pool:
+        for frame, number in enumerate(numbers):
+            _, depth, alpha, _ = draw(splats, cameras, frame)
+            axes = facing_axes(splats, cameras.center[frame])
+            covered = (alpha > 0)[..., None]
+            normal = normalize(draw(splats, cameras, frame, axes)[0], dim=-1) * covered
+            world = _world(cameras, frame, depth)
+            st, mask = _st(cameras, reference, world, alpha, *seen, same=frame == reference)
+            passes = {
+                "WorldP": ("XYZ", (world - origin) * scale.factor * covered),
+                "Depth": ("Z", (depth * scale.factor)[..., None] * covered),
+                "Normal": ("xyz", normal),
+                "ST": (("S", "T"), st),
+                "ST.": (("mask",), mask[..., None]),
+                "Opacity": ("A", alpha[..., None]),
+            }
+            channels = {
+                f"{name}.{title.rstrip('.')}.{channel}": values[..., i].float().cpu().numpy().copy()
+                for title, (letters, values) in passes.items()
+                for i, channel in enumerate(letters)
+            }
+            path = folder / f"{name}.{number:04d}.exr"
+            waiting.append(pool.submit(_write, path, header, channels))
+            # Only so many frames are held in memory; the error of a thread is raised here.
+            if len(waiting) > writers:
+                waiting.popleft().result()
+            log.info("export: %d/%d", frame + 1, count)
+        for written in waiting:
+            written.result()
     return scale
+
+
+def _write(path: Path, header: dict, channels: dict) -> None:
+    # Under another name first: a stopped run never leaves half a file.
+    part = path.with_suffix(".part")
+    with OpenEXR.File(header, channels) as file:
+        file.write(str(part))
+    part.replace(path)
+
+
+@torch.no_grad()
+def measured_scale(
+    cameras: Cameras,
+    splats: Splats,
+    frame: int,
+    first: tuple[float, float],
+    second: tuple[float, float],
+    metres: float,
+) -> Scale:
+    """The scale that makes two points of one frame `metres` apart, the first one at 0.
+
+    Args:
+        cameras: One camera per frame.
+        splats: The trained and settled splats.
+        frame: Index of the frame.
+        first: X and Y of a pixel, from the bottom left corner of the picture.
+        second: The other pixel.
+        metres: Real distance between what the two pixels show.
+
+    Raises:
+        ValueError: The frame, a pixel or the distance cannot be used.
+    """
+    if not 0 < metres < float("inf"):
+        raise ValueError(f"the distance must be a number of metres above 0, not {metres}")
+    if not 0 <= frame < len(cameras):
+        raise ValueError(f"no frame {frame} in a shot of {len(cameras)}")
+    for x, y in (first, second):
+        if not (0 <= x < cameras.width and 0 <= y < cameras.height):
+            size = f"{cameras.width} x {cameras.height}"
+            raise ValueError(f"the pixel {x}, {y} is outside the picture of {size}")
+    if math.dist(first, second) < MEASURE_APART:
+        raise ValueError(f"the two pixels must be at least {MEASURE_APART} apart")
+    compile_gsplat(cache_folder())
+    cameras = _on(cameras, splats.means.device)
+    _, depth, alpha, _ = draw(splats, cameras, frame)
+    world = _world(cameras, frame, depth)
+    points = []
+    for x, y in (first, second):
+        row, column = cameras.height - 1 - int(y), int(x)
+        if alpha[row, column] < 0.5:
+            raise ValueError(f"nothing solid at the pixel {x}, {y}: Opacity is under 0.5")
+        points.append(world[row, column])
+    a, b, c = points[0].tolist()
+    return Scale(metres / float((points[1] - points[0]).norm()), (a, b, c))
 
 
 def write_camera(
@@ -202,6 +265,12 @@ def write_camera(
     part = path.with_suffix(".part")
     part.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     part.replace(path)
+
+
+def _on(cameras: Cameras, device: torch.device) -> Cameras:
+    rotation = cameras.rotation.to(device, torch.float32)
+    center = cameras.center.to(device, torch.float32)
+    return Cameras(cameras.width, cameras.height, cameras.focal, rotation, center)
 
 
 def _centres(cameras: Cameras, like: Tensor) -> tuple[Tensor, ...]:
