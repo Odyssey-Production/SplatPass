@@ -23,6 +23,11 @@ log = logging.getLogger(__name__)
 URL = "https://github.com/alicevision/popsift"
 COMMIT = "ef9f1c07bcb53f0bd7346318a6c74195bf284b3e"
 WRAPPER = Path(__file__).parent / "popsift_wrapper"
+MAX_DOUBLED = 4096
+"""Longest side, in pixels, of the doubled picture in which features are looked for.
+
+A larger picture is searched at its own size: doubled, a 4K one takes about 20 GB of GPU memory.
+"""
 LIBRARY = "popsiftwrap.dll" if sys.platform == "win32" else "libpopsiftwrap.so"
 
 
@@ -30,14 +35,15 @@ class PopSift:
     """A running detector. Use it as a context manager; only one can run at a time."""
 
     def __init__(self) -> None:
-        """Compile the library if it is not there yet, and start the detector.
+        """Compile the library if it is not there yet. The detector starts with the first picture.
 
         Raises:
             RuntimeError: There is no GPU, or a build tool is missing, or the build failed.
         """
         self._library = ctypes.CDLL(str(build_library()))
         self._library.sp_error.restype = ctypes.c_char_p
-        self._check(self._library.sp_start())
+        self._library.sp_start.argtypes = [ctypes.c_float]
+        self._doubled: bool | None = None
 
     def __enter__(self) -> "PopSift":
         return self
@@ -68,6 +74,7 @@ class PopSift:
             raise ValueError(f"a grey picture of 32 bit floats is needed, not {gray.dtype}")
         gray = np.ascontiguousarray(gray)
         height, width = gray.shape
+        self._start(2 * max(width, height) <= MAX_DOUBLED)
         floats = ctypes.POINTER(ctypes.c_float)
         count = self._library.sp_extract(width, height, gray.ctypes.data_as(floats))
         self._check(count)
@@ -76,6 +83,12 @@ class PopSift:
         self._library.sp_copy(points.ctypes.data_as(floats), descriptors.ctypes.data_as(floats))
         # PopSift puts the centre of the first pixel at 0.
         return points[:, :2] + 0.5, points[:, 2], descriptors
+
+    def _start(self, doubled: bool) -> None:
+        if doubled != self._doubled:
+            self._library.sp_stop()
+            self._check(self._library.sp_start(-1 if doubled else 0))
+            self._doubled = doubled
 
     def _check(self, status: int) -> None:
         if status < 0:

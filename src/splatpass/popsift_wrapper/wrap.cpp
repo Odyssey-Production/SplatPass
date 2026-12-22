@@ -30,7 +30,8 @@ EXPORT const char* sp_error()
     return last_error.c_str();
 }
 
-EXPORT int sp_start()
+// `downsampling` is -1 to look for features in the picture at twice its size, 0 at its own size.
+EXPORT int sp_start(float downsampling)
 {
     try {
         popsift::Config config;
@@ -39,7 +40,7 @@ EXPORT int sp_start()
         config.setDescMode(popsift::Config::VLFeat_Desc);
         config.setNormMode(popsift::Config::RootSift);
         config.setNormalizationMultiplier(9);
-        config.setDownsampling(-1);  // the first octave is the picture at twice its size
+        config.setDownsampling(downsampling);
         detector = std::make_unique<PopSift>(config, popsift::Config::ExtractingMode, PopSift::FloatImages);
         return 0;
     }
