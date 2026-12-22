@@ -4,7 +4,8 @@
 
 Turn one continuous video shot into 32-bit compositing passes with Gaussian splats.
 
-> **Status: in development.** Nothing is usable yet. The design is in [docs/design.md](docs/design.md).
+> **Status: in development.** The command line works from a clone of the repository, on Windows with
+> an NVIDIA card. There is no ready-made package yet. The design is in [docs/design.md](docs/design.md).
 
 **Input:** one shot. The camera is unknown, but it must travel: a camera that only turns shows no depth.
 
