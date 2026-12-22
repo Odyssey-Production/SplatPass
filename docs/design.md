@@ -54,6 +54,12 @@ positions, so that the scene spans about 0 to 1; values are not clamped. Both ar
 (`splatpassScale`, `splatpassOrigin`). Where a pixel is partly covered, `WorldP`, `Depth` and `Normal`
 are those of the surface, not multiplied by `Opacity`; where `Opacity` is 0 they are 0.
 
+The real scale can be given instead, by measuring: two pixels of one frame and the distance between
+what they show, in metres. Pixels are counted from the bottom left corner of the picture, as Nuke and
+Blender show them. The factor then turns units into metres, and the origin is the first of the two
+points. A pixel outside the picture or with `Opacity` under 0.5, two pixels less than 10 px apart, and
+a distance that is not above 0 are refused.
+
 Every frame is one EXR, `<shot>.<number>.exr`, 32-bit float, losslessly compressed. The numbers are
 those of the pictures of the shot when they have some, else they start at 1001; the first one can be
 chosen.
