@@ -8,7 +8,8 @@ Turn one continuous video shot into 32-bit compositing passes with Gaussian spla
 
 An AI-generated shot and its passes. `Depth` is shown with near in white. Motion is what the tool found moving: an internal step, not an output. Click the picture to see it larger.
 
-> **Status: in development.** Nothing is usable yet. The design is in [docs/design.md](docs/design.md).
+> **Status: in development.** The command line works from a clone of the repository, on Windows with
+> an NVIDIA card. There is no ready-made package yet. The design is in [docs/design.md](docs/design.md).
 
 **Input:** one shot. The camera is unknown, but it must travel: a camera that only turns shows no depth.
 
@@ -41,6 +42,8 @@ pinned commit. The result is kept in the cache folder of the user, or in `SPLATP
 ```shell
 uv run splatpass run <shot> <output folder>
 ```
+
+`uv run splatpass check` names everything the machine misses.
 
 `<shot>` is a video or a folder of pictures. `uv run splatpass run --help` lists the options. Each
 step keeps its result in `<output folder>/work`, so that a run that stopped goes on from there.

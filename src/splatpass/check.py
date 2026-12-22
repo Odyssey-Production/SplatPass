@@ -1,0 +1,61 @@
+"""`splatpass check`: name everything this machine misses to run the command."""
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import torch
+
+from splatpass.popsift import cache_folder
+from splatpass.toolchain import build_environment
+
+
+def requirements() -> list[tuple[str, str | None]]:
+    """Each requirement with what to do when it is missing, or None when it is there."""
+    found: list[tuple[str, str | None]] = []
+    gpu = torch.cuda.is_available()
+    found.append(("NVIDIA GPU", None if gpu else "none found: check the card and its driver"))
+    for program, name in (("ffmpeg", "FFmpeg"), ("ffprobe", "FFprobe"), ("git", "Git")):
+        there = shutil.which(program)
+        found.append((name, None if there else f"install it and put {program} on the path"))
+    try:
+        environment = build_environment()
+        found.append(("C++ compiler", _compiler(environment)))
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+        environment = dict(os.environ)
+        found.append(("C++ compiler", str(error)))
+    found.append(("CUDA toolkit 12", _cuda_toolkit(environment)))
+    found.append(("cache folder", _writable(cache_folder())))
+    return found
+
+
+def _compiler(environment: dict[str, str]) -> str | None:
+    name = "cl" if os.name == "nt" else "g++"
+    return None if shutil.which(name, path=environment["PATH"]) else f"{name} is not on the path"
+
+
+def _cuda_toolkit(environment: dict[str, str]) -> str | None:
+    wanted = "install the CUDA toolkit 12 and put nvcc on the path, or set CUDA_PATH"
+    home = environment.get("CUDA_PATH") or environment.get("CUDA_HOME")
+    places = [str(Path(home) / "bin")] if home else []
+    program = shutil.which("nvcc", path=os.pathsep.join([*places, environment.get("PATH", "")]))
+    if not program:
+        return wanted
+    result = subprocess.run([program, "--version"], capture_output=True, text=True)
+    version = re.search(r"release (\d+)\.(\d+)", result.stdout)
+    if not version:
+        return f"{program} does not say its version"
+    return None if version[1] == "12" else f"{wanted}: {program} is version {version[0][8:]}"
+
+
+def _writable(folder: Path) -> str | None:
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        probe = folder / "write_test"
+        probe.touch()
+        probe.unlink()
+    except OSError as error:
+        return f"cannot write in {folder}: {error.strerror}; set SPLATPASS_CACHE to another one"
+    return None
