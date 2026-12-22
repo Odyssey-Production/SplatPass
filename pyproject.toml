@@ -1,0 +1,59 @@
+[project]
+name = "splatpass"
+version = "0.1.0"
+description = "Turn one continuous video shot into 32-bit compositing passes with Gaussian splats."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "gsplat==1.5.3",
+    "ninja>=1.11",
+    "numpy>=2.0",
+    "opencv-python-headless>=4.10",
+    "openexr>=3.3",
+    "packaging>=24.0",
+    "scipy>=1.14",
+    # gsplat builds its kernels through torch.utils.cpp_extension, which needs pkg_resources.
+    "setuptools<81",
+    "torch==2.8.0",
+]
+
+[dependency-groups]
+dev = ["mypy>=1.13", "pytest>=8.3", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu129" }
+
+[[tool.uv.index]]
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
+explicit = true
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "D", "SIM", "PTH", "RUF"]
+# N803/N806: single capital letters are the usual names for matrices.
+ignore = ["N803", "N806", "D105", "D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D"]
+
+[tool.mypy]
+files = ["src"]
+ignore_missing_imports = true
+disallow_untyped_defs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: needs an NVIDIA GPU and the compiled gsplat kernels"]

@@ -1,0 +1,20 @@
+# Credits
+
+Third-party work that SplatPass uses. Update this file in the same pull request as the dependency.
+
+| Name | Used for | Licence |
+|---|---|---|
+| [gsplat](https://github.com/nerfstudio-project/gsplat) | training and drawing the splats | Apache 2.0 |
+| [PopSift](https://github.com/alicevision/popsift) | SIFT features on the GPU | MPL 2.0 |
+| [PyTorch](https://pytorch.org) | all GPU computing | BSD 3-Clause |
+| [NumPy](https://numpy.org) | arrays | BSD 3-Clause |
+| [SciPy](https://scipy.org) | grouping matches into tracks | BSD 3-Clause |
+| [OpenCV](https://opencv.org) | reading image sequences | Apache 2.0 |
+| [OpenEXR](https://openexr.com) | writing the passes | BSD 3-Clause |
+| [FFmpeg](https://ffmpeg.org) | decoding video, called as a separate program | LGPL 2.1+ or GPL 2+, by build |
+
+## Not allowed
+
+- **SiftGPU**, also the GPU SIFT of COLMAP: its licence only covers educational, research and
+  non-profit use.
+- Any code or model weights limited to research or non-commercial use.

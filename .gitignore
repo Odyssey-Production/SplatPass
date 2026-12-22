@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Media never belongs in the repository.
+*.exr
+*.mov
+*.mp4
+*.mxf
+*.ply
+*.npz
