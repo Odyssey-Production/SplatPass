@@ -7,4 +7,6 @@ Read `CONTRIBUTING.md`, `docs/style.md` and `docs/design.md` before writing code
   commits, pull requests or comments.
 - Report only what you ran. Paste real results, and say what was not tested.
 - Never add a dependency or weights limited to non-commercial use.
-- The maintainer reviews and merges. Do not merge your own pull request.
+- Roles: the developer agent writes the code and opens the pull requests. The maintainer agent reviews
+  them, answers questions, and merges once the change is good and every needed test has been run.
+  A developer never merges.

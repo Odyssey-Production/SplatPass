@@ -19,6 +19,12 @@ uv run pytest -m "not gpu"
 uv run pytest -m gpu       # needs an NVIDIA GPU; CI cannot run it, paste the result in the PR
 ```
 
+## Code format
+
+Python formatted by Ruff (PEP 8, 100 columns), Google docstrings, every function annotated and checked
+by mypy, one statement per line. The code works for any shot: nothing tuned on, or named after, one
+shot. The full rules are in [docs/style.md](docs/style.md).
+
 ## Pull requests
 
 1. Work in a fork, on a branch made from an up-to-date `main`: `feat/camera-solve`, `fix/exr-names`.
@@ -27,6 +33,10 @@ uv run pytest -m gpu       # needs an NVIDIA GPU; CI cannot run it, paste the re
    `fix(export): …`, `docs: …`, `test: …`, `chore: …`. It becomes the commit on `main` (squash merge).
 4. Fill in the template: what and why, how it was tested, what was not.
 5. The review happens on the pull request. Answer each comment there, with the commit that fixes it.
-6. The maintainer merges, when CI is green and every comment is settled.
+6. Only the maintainer merges, never the author of the change. Before merging, the maintainer:
+   - reads the whole diff, against the code rules and the design;
+   - has a green CI, and every comment settled;
+   - runs the tests of the branch, GPU tests included when the change touches GPU code, and writes the
+     result on the pull request.
 
-Code rules are in [docs/style.md](docs/style.md), the structure in [docs/design.md](docs/design.md).
+The structure of the code is in [docs/design.md](docs/design.md).
