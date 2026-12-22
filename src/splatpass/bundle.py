@@ -5,7 +5,7 @@ complement), so what is left to solve is one small dense matrix. The pixels of t
 counted from the image centre here.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 from torch import Tensor
@@ -26,6 +26,8 @@ class State:
     center: Tensor
     focal: Tensor
     points: Tensor
+    focal_held: bool = False
+    """Keep the focal length as it is, for a lens that is known."""
 
     def project(self, tracks: Tracks) -> tuple[Tensor, Tensor]:
         """Camera space position and pixel of every sighting."""
@@ -95,7 +97,7 @@ def _linearize(state: State, tracks: Tracks, scale: float) -> _Normal:
     # A camera moves by a small turn of its own space, then by a shift of its centre.
     by_camera = torch.cat([-lens @ _cross_matrix(local), -by_point], -1) * weight
     by_point = by_point * weight
-    by_focal = (pixel / state.focal)[..., None] * weight
+    by_focal = (pixel / state.focal)[..., None] * weight * (not state.focal_held)
     error = residual[..., None] * weight
     return _Normal(
         camera=sum_by(tracks.frame, by_camera.mT @ by_camera, frames),
@@ -110,10 +112,20 @@ def _linearize(state: State, tracks: Tracks, scale: float) -> _Normal:
     )
 
 
-def _damped_step(
-    normal: _Normal, state: State, tracks: Tracks, starts: Tensor, damping: float
-) -> State | None:
-    """Solve the damped equations. The rows of `tracks` must be sorted by point."""
+def _reduce(
+    normal: _Normal,
+    state: State,
+    tracks: Tracks,
+    starts: Tensor,
+    damping: float,
+    precision: torch.dtype,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Remove the points from the damped equations. The rows of `tracks` are sorted by point.
+
+    Returns:
+        The matrix and right side left for the cameras and the focal, and the inverted roots of
+        the point blocks, to find the points again.
+    """
     frames, points = len(state.center), len(state.points)
     size = 6 * frames + 1
     device = state.center.device
@@ -143,10 +155,19 @@ def _damped_step(
         block[tracks.frame[rows], tracks.point[rows] - first] = cross[rows]
         block = block.permute(0, 2, 1, 3).reshape(6 * frames, -1)
         block = torch.cat([block, cross_focal[first:last].reshape(1, -1)])
-        single = block.float()  # This product is the slow part and 32 bits are enough for it.
-        matrix -= (single @ single.T).double()
+        rounded = block.to(precision)
+        matrix -= (rounded @ rounded.T).to(DTYPE)
         right -= block @ reduced_gradient[first:last].reshape(-1, 1)
+    return matrix, right, inverse
 
+
+def _damped_step(
+    normal: _Normal, state: State, tracks: Tracks, starts: Tensor, damping: float
+) -> State | None:
+    """Solve the damped equations. The rows of `tracks` must be sorted by point."""
+    frames, points = len(state.center), len(state.points)
+    # The product of the elimination is the slow part and 32 bits are enough for a step.
+    matrix, right, inverse = _reduce(normal, state, tracks, starts, damping, torch.float32)
     factor, failed = torch.linalg.cholesky_ex(matrix)
     if int(failed):
         return None
@@ -155,16 +176,55 @@ def _damped_step(
     back = sum_by(tracks.point, normal.cross.mT @ camera_step[tracks.frame], points)
     back = back + normal.cross_focal.mT * step[-1]
     point_step = -(inverse.mT @ (inverse @ (normal.point_gradient + back)))[..., 0]
-    return State(
-        rotation_from_vector(camera_step[:, :3, 0]) @ state.rotation,
-        state.center + camera_step[:, 3:, 0],
-        state.focal + step[-1, 0],
-        state.points + point_step,
+    return replace(
+        state,
+        rotation=rotation_from_vector(camera_step[:, :3, 0]) @ state.rotation,
+        center=state.center + camera_step[:, 3:, 0],
+        focal=state.focal + step[-1, 0],
+        points=state.points + point_step,
     )
 
 
+def _point_starts(tracks: Tracks, points: int) -> Tensor:
+    """First row of every point in tracks sorted by point, and the end."""
+    numbers = torch.arange(points + 1, device=tracks.point.device)
+    return torch.searchsorted(tracks.point.contiguous(), numbers)
+
+
+def focal_uncertainty(state: State, tracks: Tracks, scale: float, noise: float) -> float:
+    """Standard deviation of the focal length of a solution, as a share of the focal length.
+
+    A shot can fit its tracks well and still not tell the lens: a camera that travels without
+    turning does so. Only the shape of the fit around the solution shows it.
+
+    Args:
+        state: Solution of `adjust`.
+        tracks: The tracks `adjust` returned with it, sorted by point.
+        scale: Error in pixels above which a sighting loses weight.
+        noise: Standard deviation of a sighting, in pixels.
+    """
+    normal = _linearize(state, tracks, scale)
+    starts = _point_starts(tracks, len(state.points))
+    matrix, _, _ = _reduce(normal, state, tracks, starts, 1e-10, DTYPE)
+    # Fix where the world is and how big it is: the first camera, and the longest travel from it.
+    travel = state.center - state.center[0]
+    farthest = int(travel.norm(dim=-1).argmax())
+    held = 6 * farthest + 3 + int(travel[farthest].abs().argmax())
+    free = [index for index in range(6, len(matrix)) if index != held]
+    matrix = matrix[free][:, free]
+    # Parameters differ by many orders of magnitude: invert with a unit diagonal.
+    size = matrix.diagonal().clamp_min(1e-12).sqrt()
+    values, vectors = torch.linalg.eigh(matrix / size[:, None] / size)
+    variance = (vectors[-1] ** 2 / values.clamp_min(1e-14)).sum() / size[-1] ** 2
+    return noise * float(variance.sqrt() / state.focal)
+
+
 def adjust(
-    state: State, tracks: Tracks, scales: tuple[float, ...], steps: int
+    state: State,
+    tracks: Tracks,
+    scales: tuple[float, ...],
+    steps: int,
+    tolerance: float = 1e-5,
 ) -> tuple[State, Tracks]:
     """Refine the lens, the poses and the points to fit the tracks.
 
@@ -173,14 +233,15 @@ def adjust(
         tracks: Sightings, with pixels counted from the image centre.
         scales: Errors in pixels above which a sighting loses weight, from loose to tight.
         steps: Most steps at each scale.
+        tolerance: A step that lowers the cost by a smaller share ends its scale. It is counted only
+            once the damping is low, else a flat valley looks like the bottom.
 
     Returns:
         The solution, and the tracks sorted by point.
     """
     order = tracks.point.argsort(stable=True)
     tracks = Tracks(tracks.frame[order], tracks.point[order], tracks.xy[order])
-    numbers = torch.arange(len(state.points) + 1, device=order.device)
-    starts = torch.searchsorted(tracks.point.contiguous(), numbers)
+    starts = _point_starts(tracks, len(state.points))
     damping = 1e-3
     for scale in scales:
         cost = _cost(state, tracks, scale)
@@ -197,6 +258,6 @@ def adjust(
                         damping = max(damping / 5, 1e-9)
                         break
                 damping *= 5
-            if gain < 1e-5:
+            if gain < tolerance and damping <= 1e-6:
                 break
     return state, tracks

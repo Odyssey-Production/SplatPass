@@ -98,12 +98,41 @@ def test_the_solve_runs_on_the_gpu() -> None:
     assert _up_error(cameras.rotation.cpu(), rotation) < 1
 
 
-def test_a_lens_too_long_to_trust_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_a_turn_the_lens_must_be_given() -> None:
+    rotation, center = _path(pan=0, travel=1.2)
+    points = ground_points(POINTS)
+    tracks, seen = see(rotation, center, points, noise=0.5, wrong=0.05)
+    with pytest.raises(
+        ValueError,
+        match=r"does not tell the focal length.*angle of view of \d+ degrees.*1663 for 60",
+    ):
+        solve(tracks, FRAMES, WIDTH, HEIGHT)
+    cameras, solved, _ = solve(tracks, FRAMES, WIDTH, HEIGHT, PITCH, focal=FOCAL)
+    assert cameras.focal == FOCAL
+    assert _path_error(cameras.center, center) < 0.01
+    # Depth over travel is free of the unknown scale of the world: compare it with the truth.
+    ratio = []
+    for position, distance in ((center, seen), (cameras.center, solved)):
+        length = (position[-1] - position[0]).norm()
+        ratio.append((distance - position[0]).norm(dim=-1).median() / length)
+    assert float(ratio[1] / ratio[0]) == pytest.approx(1, abs=0.02)
+
+
+def test_a_very_long_lens_is_not_measured(monkeypatch: pytest.MonkeyPatch) -> None:
     _, _, tracks = _shot(pan=30, travel=1.2)
     monkeypatch.setattr("splatpass.solve.MAX_FOCAL", 0.5)
-    monkeypatch.setattr("splatpass.solve.FOCAL_GUESSES", (1.4,))  # only to be faster
-    with pytest.raises(ValueError, match="cannot be trusted"):
+    with pytest.raises(ValueError, match="picture widths"):
         solve(tracks, FRAMES, WIDTH, HEIGHT)
+
+
+def test_long_tracks_with_many_wrong_matches_still_give_the_camera() -> None:
+    rotation, center = _path(pan=30, travel=1.2)
+    tracks, _ = see(rotation, center, ground_points(800), noise=0.5, wrong=0.2)
+    cameras, _, fitted = solve(tracks, FRAMES, WIDTH, HEIGHT)
+    assert abs(cameras.focal / FOCAL - 1) < 0.01
+    assert _path_error(cameras.center, center) < 0.01
+    # Only the wrong sightings are left out, not every track that holds one.
+    assert len(fitted.xy) > 0.45 * len(tracks.xy)
 
 
 def test_a_cut_is_refused() -> None:
