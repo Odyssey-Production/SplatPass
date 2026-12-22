@@ -250,7 +250,9 @@ def _spread(keyframes: State, rotation: Tensor, keys: Tensor) -> tuple[Tensor, T
     return u @ vt, center
 
 
-def _triangulate(rotation: Tensor, center: Tensor, focal: Tensor, tracks: Tracks) -> Tensor:
+def _triangulate(
+    rotation: Tensor, center: Tensor, focal: Tensor, tracks: Tracks, unit: float
+) -> Tensor:
     """Points closest to the rays of their sightings, giving less weight to rays that miss."""
     ray = (rotation[tracks.frame].mT @ _rays(tracks.xy, focal)[..., None])[..., 0]
     identity = torch.eye(3, device=ray.device, dtype=DTYPE)
@@ -265,7 +267,7 @@ def _triangulate(rotation: Tensor, center: Tensor, focal: Tensor, tracks: Tracks
         offset = points[tracks.point] - center[tracks.frame]
         miss = (across @ offset[..., None])[..., 0].norm(dim=-1, keepdim=True)
         angle = miss / offset.norm(dim=-1, keepdim=True).clamp_min(1e-12) * focal
-        weight = 1 / (1 + (angle / 5) ** 2)  # 5 px: a sound first guess is about that close
+        weight = 1 / (1 + (angle / (5 * unit)) ** 2)  # a sound first guess is about that close
     return points
 
 
@@ -277,7 +279,7 @@ def _reconstruct(
     keys = keys.round().long().unique()
     keyframes, rotation = _solve_keyframes(tracks, frames, width, keys, unit, known)
     rotation, center = _spread(keyframes, rotation, keys)
-    points = _triangulate(rotation, center, keyframes.focal, tracks)
+    points = _triangulate(rotation, center, keyframes.focal, tracks, unit)
     state = replace(keyframes, rotation=rotation, center=center, points=points)
 
     _, depth = state.errors(tracks)
@@ -317,6 +319,11 @@ def level_axes(rotation: Tensor, pitch: float | None) -> Tensor:
         up = axis * torch.sign(axis @ up)
         x = rotation[len(rotation) // 2, 0]
     else:
+        if pitch is None:
+            log.warning(
+                "the camera does not pan enough to show which way is up: it is taken as looking "
+                "at the horizon. If it looks down or up, give `pitch`, in degrees down"
+            )
         x = right.mean(0)
         angle = math.radians(pitch or 0.0)
         up = math.cos(angle) * up - math.sin(angle) * away

@@ -247,7 +247,7 @@ def adjust(
         cost = _cost(state, tracks, scale)
         for _ in range(steps):
             normal = _linearize(state, tracks, scale)
-            gain = 0.0
+            gain = None  # stays so when no trial lowers the cost
             for _ in range(8):
                 trial = _damped_step(normal, state, tracks, starts, damping)
                 if trial is not None and trial.focal > 0:
@@ -258,6 +258,6 @@ def adjust(
                         damping = max(damping / 5, 1e-9)
                         break
                 damping *= 5
-            if gain < tolerance and damping <= 1e-6:
+            if gain is None or (gain < tolerance and damping <= 1e-6):
                 break
     return state, tracks

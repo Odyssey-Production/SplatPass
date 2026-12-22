@@ -71,12 +71,15 @@ def test_noisy_tracks_give_the_camera_and_the_up_axis() -> None:
         (0, None, PITCH),  # the camera is then taken as looking at the horizon
     ],
 )
-def test_world_z_of_a_camera_that_looks_down(pan: float, pitch: float | None, error: float) -> None:
+def test_world_z_of_a_camera_that_looks_down(
+    pan: float, pitch: float | None, error: float, caplog: pytest.LogCaptureFixture
+) -> None:
     rotation, _ = _path(pan, travel=1.2)
     # A solve gives the poses in any axes; `level_axes` has to find the level ones again.
     turn = rotation_from_vector(torch.tensor([[0.4, -1.1, 2.0]], dtype=torch.float64))[0]
     axes = level_axes(rotation @ turn, pitch)
     assert _up_error(rotation @ turn @ axes.T, rotation) == pytest.approx(error, abs=0.1)
+    assert ("give `pitch`" in caplog.text) == (error > 0)
 
 
 @pytest.mark.parametrize("noise", [0.2, 1.0])
