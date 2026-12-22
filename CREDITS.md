@@ -6,6 +6,8 @@ Third-party work that SplatPass uses. Update this file in the same pull request 
 |---|---|---|
 | [gsplat](https://github.com/nerfstudio-project/gsplat) | training and drawing the splats | Apache 2.0 |
 | [PopSift](https://github.com/alicevision/popsift) | SIFT features on the GPU | MPL 2.0 |
+| [CMake](https://cmake.org) | compiling PopSift | BSD 3-Clause |
+| [Ninja](https://ninja-build.org) | compiling the GPU code | Apache 2.0 |
 | [PyTorch](https://pytorch.org) | all GPU computing | BSD 3-Clause |
 | [NumPy](https://numpy.org) | arrays | BSD 3-Clause |
 | [SciPy](https://scipy.org) | grouping matches into tracks | BSD 3-Clause |

@@ -25,8 +25,11 @@ Scale and axes are relative, not metres.
 ## Requirements
 
 - NVIDIA GPU
-- [uv](https://docs.astral.sh/uv/), FFmpeg
+- [uv](https://docs.astral.sh/uv/), FFmpeg, Git
 - CUDA toolkit 12.x and a C++ compiler (MSVC on Windows), to build the GPU kernels at first use
+
+The first run downloads [PopSift](https://github.com/alicevision/popsift) and compiles it, once. The
+result is kept in the cache folder of the user, or in `SPLATPASS_CACHE` if it is set.
 
 ## Contributing
 
