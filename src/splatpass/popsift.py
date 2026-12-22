@@ -26,7 +26,8 @@ WRAPPER = Path(__file__).parent / "popsift_wrapper"
 MAX_DOUBLED = 4096
 """Longest side, in pixels, of the doubled picture in which features are looked for.
 
-A larger picture is searched at its own size: doubled, a 4K one takes about 20 GB of GPU memory.
+A larger picture is searched at its own size: doubled, a 4K one takes about 3 GB of GPU memory
+instead of 1 GB.
 """
 LIBRARY = "popsiftwrap.dll" if sys.platform == "win32" else "libpopsiftwrap.so"
 
