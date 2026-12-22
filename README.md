@@ -14,6 +14,7 @@ Turn one continuous video shot into 32-bit compositing passes with Gaussian spla
 |---|---|
 | `WorldP` | world position: X right, Y away, Z up; the scene spans about 0 to 1 |
 | `Depth` | distance along the camera axis, in the same units |
+| `Normal` | world direction the surface faces, in the same axes, -1 to 1 |
 | `ST` | where the same point is in a chosen reference frame, to stick a paint or a patch on the shot |
 | `Opacity` | opacity of the splats: how much of the pixel the scene covers |
 | 3D camera | the solved camera, animated, in a USD file, in the axes and units of `WorldP` |
