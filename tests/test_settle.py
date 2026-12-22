@@ -38,16 +38,17 @@ def test_nothing_is_done_when_nothing_moves() -> None:
 
 @pytest.mark.gpu
 def test_lumps_are_laid_back_on_the_scene() -> None:
-    shot = make_shot(width=480, height=270, frames=24, device="cuda")
+    # A slow camera and a full training: else the noise of the flow marks much of the still ground.
+    shot = make_shot(width=960, height=540, frames=96, device="cuda")
     images = [(image * 65535).round().cpu().numpy().astype(np.uint16) for image in shot.images]
-    cameras = Cameras(480, 270, shot.focal, shot.rotation, shot.center * SCALE)
+    cameras = Cameras(960, 540, shot.focal, shot.rotation, shot.center * SCALE)
     seen = shot.positions.reshape(-1, 3).cpu() * SCALE
     random = torch.Generator().manual_seed(0)
     points = seen[torch.randperm(len(seen), generator=random)[:4000]].cuda()
-    splats = train.train(images, cameras, points, steps=2000)
+    splats = train.train(images, cameras, points, steps=10_000)
     moving = motion.find_moving(images, cameras, splats)
     # Make lumps, as dust does: pull what moves a fifth of the way towards the middle camera.
-    eye = cameras.center[12].to(splats.means)
+    eye = cameras.center[48].to(splats.means)
     lumps = torch.where(moving[:, None], eye + (splats.means - eye) * 0.8, splats.means)
     trained = splats
     splats = Splats(lumps, splats.quats, splats.scales, splats.opacities, splats.colors)
@@ -61,7 +62,7 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
     assert (found & ~moving).sum() < 0.05 * len(splats)
     settled = settle.settle(images, cameras, splats, moving & ~missed, steps=1000)
 
-    frame = 8
+    frame = 32
     local = (shot.positions[frame] * SCALE - cameras.center[frame]) @ cameras.rotation[frame].T
     ground = shot.positions[frame]
     distance = (ground[..., :2] - ground.new_tensor([0.3, 0.2])).norm(dim=-1)
