@@ -23,9 +23,10 @@ SHORT_SIDE = 540
 """Larger pictures are reduced to this short side: enough for motion, and the memory is bounded."""
 GAP = 3
 """Frames between a frame and each neighbour it is compared with."""
-MIN_MOTION_PX = 1.0
-"""Motion counted, in pixels per frame at 1080p. What is slower is taken for noise: a shot where
-nothing moves gives up to about that, from the small errors of the depth and of the flow."""
+MIN_MOTION_PX = 0.5
+"""Motion counted, in pixels per frame at 1080p. What is slower is taken for noise, and so is faint
+see-through dust. A few still splats pass it, from the small errors of the depth and of the flow:
+that costs less than a missed one, since the settle step lays it back about where it already is."""
 WINDOW = 24
 """The motion of a splat is its fastest mean over about this many frames, so that a short passage
 is not lost in a long shot."""
