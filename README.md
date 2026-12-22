@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/logo.svg" width="200" alt="SplatPass logo"></p>
+
 # SplatPass
 
 Turn one continuous video shot into 32-bit compositing passes with Gaussian splats.
