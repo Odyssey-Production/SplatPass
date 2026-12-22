@@ -81,9 +81,15 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
         f"under {before_under:.4f} -> {after_under:.4f}, away {before_away:.4f} -> {after_away:.4f}"
     )
     assert before_under > 0.1
-    # Nothing is seen under the disk: the depth is carried across a ground that waves by several
-    # percent, so it cannot come back exactly.
-    assert after_under < 0.06
+    # Nothing is seen under the disk, and the ground waves there: carrying even the true depth across
+    # it leaves an error. The splats may end at that depth or a little in front of it.
+    true = local[..., 2].float()
+    known = settle._dilate(shot.moving[frame].float(), 9) == 0
+    carried = 1 / settle._fill(torch.where(known, 1 / true, 0.0), known)
+    reachable = float((carried / true - 1).abs()[under].median())
+    print(f"carried true depth leaves {reachable:.4f}")
+    assert after_under < reachable + 0.01
+    assert after_under < before_under / 2
     assert after_away < before_away * 1.1
     # Away from the disk, a pixel that no marked splat covers keeps the depth of the training. Some
     # still splats are marked by the low motion floor: the pixels they cover in part do change.
