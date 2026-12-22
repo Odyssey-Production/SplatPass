@@ -33,7 +33,7 @@ shot. The full rules are in [docs/style.md](docs/style.md).
    `fix(export): …`, `docs: …`, `test: …`, `chore: …`. It becomes the commit on `main` (squash merge).
 4. Fill in the template: what and why, how it was tested, what was not.
 5. The review happens on the pull request. Answer each comment there, with the commit that fixes it.
-6. Only the maintainer merges, never the author of the change. Before merging, the maintainer:
+6. Only the maintainer merges, never a developer. Before merging, the maintainer:
    - reads the whole diff, against the code rules and the design;
    - has a green CI, and every comment settled;
    - runs the tests of the branch, GPU tests included when the change touches GPU code, and writes the
