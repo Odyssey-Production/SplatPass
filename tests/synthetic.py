@@ -80,7 +80,8 @@ def _texture(points: Tensor, frame: int, tables: Tensor) -> Tensor:
     return sum(weight * _noise(xy / cell, table) for (cell, weight), table in layers)
 
 
-def _cameras(frames: int, device: str) -> tuple[Tensor, Tensor]:
+def camera_path(frames: int, device: str = "cpu") -> tuple[Tensor, Tensor]:
+    """World to camera rotations and positions of the shot."""
     time = torch.linspace(-0.5, 0.5, frames, dtype=torch.float64, device=device)
     travel = torch.stack([2.4 * time, -4.0 + 0.8 * time, 4.0 + 0.3 * time], -1)
     target = torch.stack([0.6 * time, 0.0 * time, 0.0 * time], -1)
@@ -118,7 +119,7 @@ def make_shot(
 ) -> SyntheticShot:
     """Render the shot. Positions and motion are in 64 bit floats, images in 32 bit."""
     focal = 1.1 * width
-    rotation, center = _cameras(frames, device)
+    rotation, center = camera_path(frames, device)
     random = torch.Generator().manual_seed(seed)
     tables = torch.rand(len(OCTAVES), 256, 256, 3, generator=random, dtype=torch.float64)
     tables = tables.to(device)
