@@ -38,6 +38,8 @@ pinned commit. The result is kept in the cache folder of the user, or in `SPLATP
 uv run splatpass run <shot> <output folder>
 ```
 
+`uv run splatpass check` names everything the machine misses.
+
 `<shot>` is a video or a folder of pictures. `uv run splatpass run --help` lists the options. Each
 step keeps its result in `<output folder>/work`, so that a run that stopped goes on from there.
 

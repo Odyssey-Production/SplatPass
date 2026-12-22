@@ -19,6 +19,7 @@ from typing import Any
 import torch
 
 from splatpass import cache
+from splatpass.check import requirements
 from splatpass.export import export, frame_numbers, measured_scale, write_camera
 from splatpass.features import find_tracks
 from splatpass.media import Shot, open_shot, read_frames
@@ -43,8 +44,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
     handler = logging.StreamHandler()
     package.addHandler(handler)
     package.setLevel(logging.INFO)
-    work = options.work or options.output / "work"
+    work = None
     try:
+        if options.command == "check":
+            return _check()
+        work = options.work or options.output / "work"
         run(options.shot, options.output, work, options)
     except KeyboardInterrupt:
         log.error("stopped; run the same command again to go on from the last finished step")
@@ -54,7 +58,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if isinstance(error, (MemoryError, torch.cuda.OutOfMemoryError)):
             message = f"not enough memory: {message}"
         log.error("error: %s", message)
-        if isinstance(error, RuntimeError) and work.is_dir():
+        if isinstance(error, RuntimeError) and work and work.is_dir():
             # A failed build or a fault of ours: the whole report is needed to tell.
             report = work / "error.log"
             report.write_text(traceback.format_exc(), encoding="utf-8")
@@ -163,6 +167,17 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     log.info("done in %d min %d s", *divmod(round(seconds), 60))
 
 
+def _check() -> int:
+    missing = 0
+    for name, problem in requirements():
+        if problem is None:
+            log.info("ok       %s", name)
+        else:
+            log.error("missing  %s: %s", name, problem)
+            missing += 1
+    return 1 if missing else 0
+
+
 def _name(shot_path: Path) -> str:
     """Name of the shot in file and channel names: a dot would make another layer in the EXR."""
     path = shot_path.resolve()
@@ -207,7 +222,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="splatpass", description="Compositing passes from one shot, with Gaussian splats."
     )
-    commands = parser.add_subparsers(required=True)
+    commands = parser.add_subparsers(required=True, dest="command")
+    commands.add_parser("check", help="name everything this machine misses")
     run_command = commands.add_parser("run", help="make the passes and the camera of a shot")
     add = run_command.add_argument
     add("shot", type=Path, help="video file, or folder of PNG, JPEG or TIFF pictures")
