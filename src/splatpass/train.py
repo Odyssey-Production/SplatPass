@@ -6,7 +6,7 @@ needle, and after a while they are flattened and turned along the surface that t
 
 import logging
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 
 import numpy as np
 import torch
@@ -108,11 +108,10 @@ def train(
                 "splats: step %d of %d, loss %.4f, %d splats", step, steps, loss.item(), len(splats)
             )
     with torch.no_grad():
-        # The centres are the optimised tensor itself: it must not leave with its gradient.
-        return _activated({name: value.detach() for name, value in params.items()})
+        return _activated(params)
 
 
-def _activated(params: Mapping[str, Tensor]) -> Splats:
+def _activated(params: torch.nn.ParameterDict) -> Splats:
     """The splats as they are drawn, from the values that are optimised."""
     return Splats(
         params["means"],

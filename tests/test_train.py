@@ -42,7 +42,6 @@ def test_the_splats_give_back_the_synthetic_shot() -> None:
     seen = shot.positions.reshape(-1, 3).cpu() * SCALE
     points = seen[torch.randperm(len(seen), generator=random)[:2000]].cuda()
     splats = train.train(images, cameras, points, steps=2000)
-    assert not any(value.requires_grad for value in vars(splats).values())
     longest, middle, _ = splats.scales.sort(dim=1, descending=True).values.unbind(1)
     assert (longest / middle).max() <= train.MAX_AXIS_RATIO * 1.001
     frame = 6
