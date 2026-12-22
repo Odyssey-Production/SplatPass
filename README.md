@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/logo.svg" width="200" alt="SplatPass logo"></p>
+<p align="center"><img src="docs/images/logo.svg" width="110" alt="SplatPass logo"></p>
 
 # SplatPass
 
