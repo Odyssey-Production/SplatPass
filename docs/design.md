@@ -43,10 +43,23 @@ Only these. Anything derived from them (fog, height, slope) is left to the compo
   the middle of the shot. 0 to 1 across the picture, origin at the bottom left, pixel centres at 0.5
   pixel, as Nuke's STMap reads it. Values are not clamped: outside 0 to 1 means outside the reference
   picture. `mask` is 1 where the reference frame sees the point, 0 where it is outside, behind the
-  camera or hidden, found by comparing its depth with the depth of the reference frame. In the
-  reference frame itself, `ST` is the identity.
-- **3D camera**: one animated camera in a `.usda` file, Z up, with the rate of the shot and the same
-  units as `WorldP` and `Depth`. A point of `WorldP` seen through it lands on its own pixel.
+  camera or hidden: its depth along the reference camera is more than 2 % beyond the depth drawn
+  there, or nothing is drawn there. In the reference frame itself, `ST` is the identity.
+- **3D camera**: one animated camera in `<shot>.usda`, Z up, metersPerUnit 1, square pixels, with
+  the rate of the shot and the same units as `WorldP` and `Depth`. A point of `WorldP` seen through
+  it lands on its own pixel. Only the ratio of focal length to aperture counts: USD reads both in
+  tenths of a unit, so a viewer shows them 100 times too long. `metersPerUnit` stays 1, or an
+  importer would scale the camera away from `WorldP`.
+
+One factor and one origin serve the whole shot: written positions are `(world - origin) * factor`,
+and depths are multiplied by the factor. They come from the 1st and 99th percentiles of the world
+positions, so that the scene spans about 0 to 1; values are not clamped. Both are in every EXR header
+(`splatpassScale`, `splatpassOrigin`). Where a pixel is partly covered, `WorldP`, `Depth` and `Normal`
+are those of the surface, not multiplied by `Opacity`; where `Opacity` is 0 they are 0.
+
+Every frame is one EXR, `<shot>.<number>.exr`, 32-bit float, losslessly compressed. The numbers are
+those of the pictures of the shot when they have some, else they start at 1001; the first one can be
+chosen.
 
 Motion is an internal step, not an output: it only tells which splats to settle.
 
@@ -75,3 +88,7 @@ Motion is an internal step, not an output: it only tells which splats to settle.
 - The lens range does not show what the model cannot fit, such as a distorted picture.
 - Up is a guess unless the camera pans; an option gives the pitch of the camera.
 - The depth of moving things is that of their surroundings, not measured.
+- With a camera that travels fast, the noise of the flow marks still ground as moving, and slow dust
+  is missed. The noise follows `d`, the median shift in pixels per frame at 1080p that a 1 % error of
+  depth would cause. The way to fix it is to raise the limits of `motion.py` with it: slow above
+  `max(0.2, d)`, fast above `max(0.5, 2.5 d)`. No real shot has needed it so far.
