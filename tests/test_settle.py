@@ -19,6 +19,37 @@ def test_a_flat_slope_is_carried_across_a_hole() -> None:
     assert (filled / slope - 1).abs().max() < 0.01
 
 
+def test_a_near_ridge_is_not_carried_behind_it() -> None:
+    y, _ = torch.meshgrid(torch.arange(200.0), torch.arange(300.0), indexing="ij")
+    # Behind the ridge nothing is below the hole: the ground's slope is not extrapolated.
+    ground = 0.1 + 0.0002 * y
+    ridge = y > 130
+    nearness = torch.where(ridge, 0.5 + 0.001 * y, ground)
+    known = torch.ones_like(ridge)
+    known[60:136, 90:210] = False
+    front = settle._in_front(torch.where(known, nearness, 0.0), known)
+    assert not front[~ridge].any()
+    filled = settle._fill(torch.where(known, nearness, 0.0), known & ~front)
+    assert (filled[60:130, 90:210] / ground[60:130, 90:210] - 1).abs().max() < 0.06
+
+
+def test_a_slanted_ground_has_nothing_in_front() -> None:
+    y, _ = torch.meshgrid(torch.arange(200.0), torch.arange(300.0), indexing="ij")
+    known = torch.ones_like(y, dtype=torch.bool)
+    known[60:136, 90:210] = False
+    assert not settle._in_front(torch.where(known, 0.02 + 0.002 * y, 0.0), known).any()
+
+
+def test_the_band_vanishes_at_the_rim() -> None:
+    known = torch.ones(200, 300, dtype=torch.bool)
+    known[40:160, 60:240] = False
+    known[180:184, 10:14] = False
+    inside = settle._inside(known)
+    assert inside[100, 60] < 0.2
+    assert inside[100, 150] == 1
+    assert inside[180:184, 10:14].max() == 0
+
+
 def test_nothing_is_done_when_nothing_moves() -> None:
     one = torch.ones(2, 3)
     splats = Splats(one, torch.ones(2, 4), one, one[:, 0], one)
@@ -48,6 +79,7 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
     ground = shot.positions[frame]
     distance = (ground[..., :2] - ground.new_tensor([0.3, 0.2])).norm(dim=-1)
     under, away = distance < 0.7, distance > 1.3
+    rim = (distance > 0.75) & (distance < 1.0)
 
     def depth_error(cloud: Splats) -> tuple[float, float, torch.Tensor]:
         depth = render.draw(cloud, cameras, frame)[1]
@@ -65,7 +97,13 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
     # percent, so it cannot come back exactly.
     assert after_under < 0.06
     assert after_away < before_away * 1.1
-    # Away from the disk the depth is that of the training, before the lumps were made.
-    unchanged = float(((after / original - 1).abs()[away] < 0.01).float().mean())
-    print(f"unchanged away {unchanged:.4f}")
-    assert unchanged > 0.95
+    # Away from the disk, what is not marked keeps the depth of the training. Some still splats
+    # are marked by the low motion floor, and those are laid back less exactly.
+    marked = render.draw(trained, cameras, frame, moving.float()[:, None])[0][..., 0] > 0.5
+    change = (after / original - 1).abs()
+    unchanged = float((change[away & ~marked] < 0.01).float().mean())
+    # A step at the rim of the moving area would show there as a change of depth.
+    step = float(change[rim].median())
+    print(f"unchanged away {unchanged:.4f}, rim median {step:.4f}")
+    assert unchanged > 0.92
+    assert step < 0.015

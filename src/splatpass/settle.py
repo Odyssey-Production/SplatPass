@@ -7,7 +7,9 @@ trained again, without leaving that range of depths.
 
 The limits: moving things are laid close to the scenery behind them, so the passes do not give
 their real distance. The depth carried across them is smooth, so scenery that is never seen
-behind them loses its shape there, also when the training had found it (moving water).
+behind them loses its shape there, also when the training had found it (moving water). Beside a
+jump of depth the farther side is carried, so what moves in front of the near side lands behind
+it, hidden by it where the near side is still seen.
 """
 
 import logging
@@ -32,6 +34,8 @@ BAND = 0.03
 """A settled splat stays in front of the carried depth by at most this share of the depth."""
 MIN_STILL = 0.05
 """A frame with less still picture than this share is not used to carry depth."""
+JUMP = 0.15
+"""Two still pixels a few apart whose depths differ by more than this belong to two surfaces."""
 
 
 def settle(
@@ -78,6 +82,8 @@ class _Anchor:
     """N x 3, axis of that camera."""
     depth: Tensor
     """N, depth of the still scene carried to the splat, along that axis."""
+    band: Tensor
+    """N, how far in front of it the splat may stay; nothing at the rim of a moving area."""
 
 
 def _place(
@@ -89,6 +95,7 @@ def _place(
         torch.zeros(count, dtype=torch.bool, device=moving.device),
         torch.zeros(count, 3).to(loose.means),
         torch.zeros(count, 3).to(loose.means),
+        torch.zeros(count).to(loose.means),
         torch.zeros(count).to(loose.means),
     )
     flags = moving.to(loose.means)[:, None]
@@ -109,12 +116,18 @@ def _place(
         least_still = min(least_still, float(known.float().mean()))
         if known.float().mean() < MIN_STILL:
             continue
-        # One over the depth is linear across the picture for a flat surface.
-        carried = 1 / _fill(torch.where(known, 1 / around, 0.0), known)
+        # One over the depth is linear across the picture for a flat surface. What stands in
+        # front of the scene behind, like a near ridge, is not carried across what is behind it.
+        nearness = torch.where(known, 1 / around, 0.0)
+        behind = known & ~_in_front(nearness, known)
+        carried = 1 / _fill(nearness, behind)
+        # Measured on the moving area without the margin above, so that its rim splats are at 0.
+        inside = _inside(share <= 0.1)
         anchor.placed |= seen
         anchor.center[seen] = cameras.center[frame].to(loose.means)
         anchor.forward[seen] = cameras.rotation[frame, 2].to(loose.means)
         anchor.depth[seen] = carried[row[seen], column[seen]]
+        anchor.band[seen] = BAND * inside[row[seen], column[seen]]
         if anchor.placed.all():
             break
     if least_still < 0.5:
@@ -123,7 +136,7 @@ def _place(
             "moves there is a guess",
             100 * least_still,
         )
-    ratio = _ratio(loose.means, anchor, anchor.depth * (1 - BAND / 2))
+    ratio = _ratio(loose.means, anchor, anchor.depth * (1 - anchor.band / 2))
     loose.means = anchor.center + (loose.means - anchor.center) * ratio
     loose.means = torch.where(anchor.placed[:, None], loose.means, splats.means[moving])
     loose.scales = torch.where(anchor.placed[:, None], loose.scales * ratio, loose.scales)
@@ -164,6 +177,53 @@ def _fill(values: Tensor, known: Tensor) -> Tensor:
             filled = filled / 4
         filled = torch.where(fixed, given, filled)
     return filled
+
+
+def _in_front(nearness: Tensor, known: Tensor) -> Tensor:
+    """Still surfaces that stand in front of the one behind, beside a moving area.
+
+    Found where the depth jumps between known pixels at the rim of a moving area, then followed as
+    long as the surface stays continuous and clearly nearer than what is behind the jump. A surface
+    without a jump, however slanted, is never one.
+
+    Args:
+        nearness: Height x width, one over the depth, read only where `known`.
+        known: Height x width booleans.
+
+    Returns:
+        Height x width booleans.
+    """
+    reach = max(3, nearness.shape[1] // 200) | 1
+    farthest = -_dilate(torch.where(known, -nearness, -torch.inf), reach)
+    rim = _dilate((~known).to(nearness), 4 * reach + 1) > 0
+    front = known & rim & (nearness > (1 + JUMP) * farthest)
+    # For every front pixel, the nearness of what is behind it.
+    behind = torch.where(front, farthest, torch.inf)
+    for step in range(sum(nearness.shape)):
+        value = _dilate(torch.where(front, nearness, 0.0), 3)
+        beyond = -_dilate(-behind, 3)
+        new = known & ~front & ((value - nearness).abs() < 0.02 * nearness)
+        new &= nearness > (1 + JUMP) * beyond
+        front |= new
+        behind = torch.where(new, beyond, behind)
+        # Asking the GPU whether anything is left costs more than a few idle steps.
+        if step % 16 == 0 and not new.any():
+            break
+    return front
+
+
+def _inside(known: Tensor) -> Tensor:
+    """0 at the rim of the unknown areas and on small ones, 1 well inside large ones."""
+    size = max(3, known.shape[1] // 30) | 1
+    unknown = (~known).float()[None, None]
+    padded = pad(unknown, (size // 2,) * 4, mode="replicate")
+    share = avg_pool2d(padded, size, stride=1)[0, 0]
+    return (2 * share - 1).clamp(0, 1)
+
+
+def _dilate(image: Tensor, size: int) -> Tensor:
+    """Largest value of each size x size neighbourhood."""
+    return max_pool2d(image[None], size, stride=1, padding=size // 2)[0]
 
 
 def _take(splats: Splats, rows: Tensor) -> Splats:
@@ -227,7 +287,7 @@ def _refine(
         _limit_needles(params["scales"])
         with torch.no_grad():
             depths = ((params["means"] - anchor.center) * anchor.forward).sum(-1)
-            kept = depths.clamp(anchor.depth * (1 - BAND), anchor.depth)
+            kept = depths.clamp(anchor.depth * (1 - anchor.band), anchor.depth)
             ratio = _ratio(params["means"], anchor, kept)
             params["means"].copy_(anchor.center + (params["means"] - anchor.center) * ratio)
     with torch.no_grad():
