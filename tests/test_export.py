@@ -181,6 +181,15 @@ def test_a_measure_that_cannot_be_used_is_refused(
         export.measured_scale(cameras, splats, frame, first, second, metres)
 
 
+def test_a_file_that_cannot_be_written_stops_the_export(exact, tmp_path) -> None:
+    _, cameras, splats, _ = exact
+    # A folder where a file must go.
+    (tmp_path / "shot.0003.exr").mkdir()
+    (tmp_path / "shot.0003.exr" / "kept").touch()
+    with pytest.raises(OSError):
+        export.export(cameras, splats, tmp_path, "shot", range(8))
+
+
 def test_frame_numbers(tmp_path) -> None:
     for number in (8, 9, 10):
         (tmp_path / f"plate_v2.{number:03d}.png").touch()
