@@ -1,4 +1,4 @@
-"""Write the passes of every frame as one 32-bit EXR.
+"""Write the passes of every frame as one 32-bit EXR, and the camera as USD.
 
 The passes come from the splats alone: depth and normal are drawn, the world position is the point
 at that depth, and ST is that point seen by the reference camera. One scale and one shift are
@@ -21,13 +21,15 @@ from torch.nn.functional import grid_sample, normalize
 
 from splatpass.media import Shot
 from splatpass.popsift import cache_folder
-from splatpass.render import draw, facing_axes
+from splatpass.render import FAR, NEAR, draw, facing_axes
 from splatpass.scene import Cameras, Splats
 from splatpass.toolchain import compile_gsplat
 
 log = logging.getLogger(__name__)
 
 VIDEO_FIRST_FRAME = 1001
+APERTURE = 36.0
+"""Width of the film of the USD camera; only its ratio to the focal length matters."""
 HIDDEN = 0.02
 """A point this share deeper than what the reference frame sees there is hidden in it."""
 PERCENTILES = (1, 99)
@@ -136,6 +138,70 @@ def export(
         part.replace(path)
         log.info("export: %d/%d", frame + 1, count)
     return scale
+
+
+def write_camera(
+    path: Path,
+    cameras: Cameras,
+    numbers: Sequence[int],
+    fps: float,
+    scale: Scale,
+) -> None:
+    """Write the animated camera of the shot, in the axes and units of `WorldP`.
+
+    Args:
+        path: The `.usda` file.
+        cameras: One camera per frame.
+        numbers: Number of every frame, the time codes.
+        fps: Frames per second of the shot.
+        scale: As returned by `export`.
+    """
+    if len(numbers) != len(cameras):
+        raise ValueError(f"{len(numbers)} frame numbers for {len(cameras)} cameras")
+    rotation = cameras.rotation.double().cpu()
+    center = (cameras.center.double().cpu() - rotation.new_tensor(scale.origin)) * scale.factor
+    samples = []
+    for number, (right, down, forward), place in zip(numbers, rotation, center, strict=True):
+        # A USD camera has Y up and looks along -Z. Its matrix is one row per axis, then position.
+        rows = [[*right.tolist(), 0.0], [*(-down).tolist(), 0.0], [*(-forward).tolist(), 0.0]]
+        rows.append([*place.tolist(), 1.0])
+        matrix = ", ".join(f"({', '.join(map(repr, row))})" for row in rows)
+        samples.append(f"            {number}: ({matrix}),")
+    focal = float(cameras.focal) * APERTURE / cameras.width
+    lines = [
+        "#usda 1.0",
+        "(",
+        "    customLayerData = {",
+        f"        double splatpassScale = {scale.factor!r}",
+        f"        double3 splatpassOrigin = ({', '.join(map(repr, scale.origin))})",
+        "    }",
+        '    defaultPrim = "Camera"',
+        f"    startTimeCode = {min(numbers)}",
+        f"    endTimeCode = {max(numbers)}",
+        f"    framesPerSecond = {fps!r}",
+        f"    timeCodesPerSecond = {fps!r}",
+        "    metersPerUnit = 1",
+        '    upAxis = "Z"',
+        ")",
+        "",
+        'def Camera "Camera"',
+        "{",
+        f"    float2 clippingRange = ({NEAR * scale.factor!r}, {FAR * scale.factor!r})",
+        f"    float focalLength = {focal!r}",
+        f"    float horizontalAperture = {APERTURE!r}",
+        f"    float verticalAperture = {APERTURE * cameras.height / cameras.width!r}",
+        '    token projection = "perspective"',
+        "    matrix4d xformOp:transform.timeSamples = {",
+        *samples,
+        "    }",
+        '    uniform token[] xformOpOrder = ["xformOp:transform"]',
+        "}",
+        "",
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    part.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    part.replace(path)
 
 
 def _centres(cameras: Cameras, like: Tensor) -> tuple[Tensor, ...]:
