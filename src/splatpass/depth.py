@@ -17,6 +17,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from splatpass.cache import replace
 from splatpass.depthnet import PATCH, DepthNet
 from splatpass.popsift import cache_folder
 
@@ -69,7 +70,7 @@ def fetch_weights() -> Path:
     if got != SIZE or digest.hexdigest() != SHA256:
         part.unlink()
         raise OSError(f"the depth model from {URL} is not the expected file; run again")
-    part.replace(path)
+    replace(part, path)
     return path
 
 
