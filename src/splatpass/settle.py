@@ -20,10 +20,8 @@ import torch
 from torch import Tensor
 from torch.nn.functional import avg_pool2d, interpolate, max_pool2d, normalize, pad
 
-from splatpass.popsift import cache_folder
 from splatpass.render import draw, facing_axes
 from splatpass.scene import Cameras, Splats
-from splatpass.toolchain import compile_gsplat
 from splatpass.train import SURFACE_WEIGHT, _limit_needles, _rays, _ssim, _surface_loss
 
 log = logging.getLogger(__name__)
@@ -58,7 +56,6 @@ def settle(
     """
     if not moving.any():
         return splats
-    compile_gsplat(cache_folder())
     with torch.no_grad():
         moving = moving | _stragglers(cameras, splats, moving)
     still, loose = _take(splats, ~moving), _take(splats, moving)

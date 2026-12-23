@@ -25,10 +25,8 @@ from torch.nn.functional import grid_sample, normalize
 
 from splatpass.cache import replace
 from splatpass.media import Shot
-from splatpass.popsift import cache_folder
 from splatpass.render import FAR, NEAR, draw, facing_axes
 from splatpass.scene import Cameras, Splats
-from splatpass.toolchain import compile_gsplat
 
 log = logging.getLogger(__name__)
 
@@ -103,7 +101,6 @@ def export(
     reference = count // 2 if reference is None else reference
     if len(numbers) != count or not 0 <= reference < count:
         raise ValueError(f"{len(numbers)} frame numbers, reference {reference}: {count} frames")
-    compile_gsplat(cache_folder())
     device = splats.means.device
     cameras = _on(cameras, device)
     scale = scale or _scale(cameras, splats)
@@ -213,7 +210,6 @@ def measured_scale(
     if not 0 <= frame < len(cameras):
         raise ValueError(f"no frame {frame} in a shot of {len(cameras)}")
     check_measure(cameras.width, cameras.height, first, second, metres)
-    compile_gsplat(cache_folder())
     cameras = _on(cameras, splats.means.device)
     _, depth, alpha, _ = draw(splats, cameras, frame)
     world = _world(cameras, frame, depth)

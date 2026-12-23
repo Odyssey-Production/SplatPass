@@ -1,19 +1,29 @@
 """Draw the splats as one of the cameras sees them."""
 
+import functools
+
 import torch
 from gsplat import rasterization
 from torch import Tensor
 
+from splatpass.popsift import cache_folder
 from splatpass.scene import Cameras, Splats
+from splatpass.toolchain import compile_gsplat
 
 NEAR, FAR = 0.1, 1e4
 """Range of depths that are drawn, in world units; the scene is about 30 away."""
 
 
+@functools.cache
+def _prepare() -> None:
+    """Compile and load the GPU kernels, once in a process."""
+    compile_gsplat(cache_folder())
+
+
 def draw(
     splats: Splats, cameras: Cameras, frame: int, values: Tensor | None = None
 ) -> tuple[Tensor, Tensor, Tensor, dict]:
-    """Render one frame. `toolchain.compile_gsplat` must have run.
+    """Render one frame. The first call of a process prepares the GPU kernels of gsplat.
 
     Args:
         splats: What to draw.
@@ -26,6 +36,7 @@ def draw(
         opacity (height x width), opacity (height x width), and the details that the training
         of gsplat needs.
     """
+    _prepare()
     rotation = cameras.rotation[frame].to(splats.means)
     view = torch.eye(4).to(splats.means)
     view[:3, :3] = rotation
