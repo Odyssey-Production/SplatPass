@@ -7,7 +7,9 @@ without tuning for the shot.
 
 Fixed decisions:
 
-- Splats only: no depth model, no segmentation model.
+- The passes come from the splats. A depth model (`depth.py`, DA3MONO-LARGE) is to guide them where
+  parallax cannot tell depth and to find the sky; it does not write any pass, and no run uses it
+  yet. No other model, and none limited to non-commercial use.
 - Feature extraction, matching, camera solve, training and motion run on the GPU.
 - No client data in the repository: no footage, frame, path, or shot name. Tests make their own shots.
 
