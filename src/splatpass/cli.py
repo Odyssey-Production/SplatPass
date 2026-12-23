@@ -222,18 +222,22 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
 
     step(5, "region", "region", key, {}, regions)
 
-    def motion() -> dict[str, Any]:
-        return {"moving": find_moving(read_frames(shot), cameras, splats)}
+    # A training that the depth model guided is not settled: it moved under 1 % of the splats.
+    if model is None:
 
-    data, key = step(6, "motion", "motion", key, {}, motion)
-    moving = data["moving"]
+        def motion() -> dict[str, Any]:
+            return {"moving": find_moving(read_frames(shot), cameras, splats)}
 
-    def settling() -> dict[str, Any]:
-        guided = model is not None
-        return vars(settle(read_frames(shot), cameras, splats, moving, guided=guided))
+        data, key = step(6, "motion", "motion", key, {}, motion)
+        moving = data["moving"]
 
-    data, key = step(7, "settled", "settle", key, {}, settling)
-    splats = Splats(**data)
+        def settling() -> dict[str, Any]:
+            return vars(settle(read_frames(shot), cameras, splats, moving))
+
+        data, key = step(7, "settled", "settle", key, {}, settling)
+        splats = Splats(**data)
+    else:
+        log.info("steps 6 and 7 of %d: skipped, the depth model guided the training", STEPS)
 
     log.info("step %d/%d: export", STEPS, STEPS)
     _check_space(output, shot, name, numbers)

@@ -75,8 +75,9 @@ chosen.
 
 Motion is an internal step, not an output: it only tells which splats to settle.
 
-With a training that the depth model guided, only what has known scenery behind it is settled: the
-rest, such as water or smoke against the sky, stays where that training put it.
+A training that the depth model guided is not settled, and its motion is not computed: it already
+puts what moves near where the model sees it. Settling it changed almost nothing on real shots.
+Without the depth model, the moving splats are settled.
 
 The region step keeps for every frame, in the work folder, the own motion and the moving region; no
 later step reads them yet. The own motion is the dense optical flow (OpenCV DIS, full size) minus the

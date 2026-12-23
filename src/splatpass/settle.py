@@ -5,10 +5,6 @@ sees such a splat, the depth of the still splats around the moving area is carri
 the splat slides along its view ray just in front of that depth. The moved splats alone are then
 trained again, without leaving that range of depths.
 
-With a training that the depth model guided, only what has known scenery behind it is settled: its
-place is seen outside the moving area in some frame. Elsewhere, as for water or smoke against the
-sky, there is nothing to lay it on, and it is left where the guided training put it.
-
 The limits: moving things are laid close to the scenery behind them, so the passes do not give
 their real distance. The depth carried across them is smooth, so scenery that is never seen
 behind them loses its shape there, also when the training had found it (moving water). Beside a
@@ -43,7 +39,6 @@ def settle(
     splats: Splats,
     moving: Tensor,
     steps: int = STEPS,
-    guided: bool = False,
 ) -> Splats:
     """Put the moving splats near the still scene around them.
 
@@ -55,7 +50,6 @@ def settle(
         splats: From the training.
         moving: One boolean per splat, from the motion step.
         steps: Training steps of the moved splats.
-        guided: The training was held to the depth model where parallax cannot tell.
 
     Returns:
         New splats: the still ones unchanged, followed by the moved ones.
@@ -68,19 +62,6 @@ def settle(
     images = torch.from_numpy(np.stack([(frame >> 8).astype(np.uint8) for frame in frames]))
     with torch.no_grad():
         anchor = _place(cameras, splats, still, loose, moving)
-        if guided:
-            backed = _backed(cameras, splats, anchor, moving)
-            log.info(
-                "settle: %d splats have nothing known behind them and stay where they are",
-                int((~backed).sum()),
-            )
-            if not backed.any():
-                return splats
-            left = torch.zeros_like(moving)
-            left[moving] = ~backed
-            still = _take(splats, ~moving | left)
-            loose = _take(loose, backed)
-            anchor = _Anchor(*(getattr(anchor, f.name)[backed] for f in fields(_Anchor)))
     if not anchor.placed.any():
         log.warning("settle: no still scene around what moves; the moving splats are left as is")
         return splats
@@ -200,30 +181,6 @@ def _place(
     loose.means = torch.where(anchor.placed[:, None], loose.means, splats.means[moving])
     loose.scales = torch.where(anchor.placed[:, None], loose.scales * ratio, loose.scales)
     return anchor
-
-
-def _backed(cameras: Cameras, splats: Splats, anchor: _Anchor, moving: Tensor) -> Tensor:
-    """Which of the placed splats have known scenery behind them.
-
-    The place a splat was given is looked at from other frames: it is known when at least one sees
-    it outside the moving area, with nothing drawn well in front of it.
-    """
-    flags = moving.to(splats.means)[:, None]
-    means = splats.means[moving]
-    place = anchor.center + (means - anchor.center) * _ratio(means, anchor, anchor.depth)
-    backed = torch.zeros(len(means), dtype=torch.bool, device=means.device)
-    for frame in range(0, len(cameras), max(1, len(cameras) // 32)):
-        image, drawn = draw(splats, cameras, frame, flags)[:2]
-        share = image[..., 0]
-        pixel, depth = cameras.project(frame, place.to(cameras.center))
-        column, row = pixel.floor().long().unbind(1)
-        seen = (depth > 0) & (column >= 0) & (column < cameras.width)
-        seen &= (row >= 0) & (row < cameras.height)
-        row, column = row.clamp(0, cameras.height - 1), column.clamp(0, cameras.width - 1)
-        # A nearer still thing in the way hides the place: its scenery is not seen there.
-        clear = drawn[row, column] >= depth * (1 - 2 * BAND)
-        backed |= anchor.placed & seen & clear & (share[row, column] <= 0.1)
-    return backed
 
 
 def _ratio(means: Tensor, anchor: _Anchor, target: Tensor) -> Tensor:
