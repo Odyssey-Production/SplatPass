@@ -12,7 +12,7 @@ An AI-generated shot and its passes. `Depth` is shown with near in white. Motion
 > an NVIDIA card. There is no ready-made package yet. The design is in [docs/design.md](docs/design.md).
 
 **Input:** one shot. The camera is unknown. Where it travels, the shot itself shows the depth; where it
-stays in place, the depth comes from a depth model alone.
+stays in place, the depth comes from a depth model alone. A camera that only turns is refused.
 
 **Output:** one multilayer 32-bit EXR per frame, seen from the camera of the shot, and the camera itself.
 

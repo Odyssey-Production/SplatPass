@@ -29,7 +29,7 @@ from splatpass.export import (
     write_camera,
 )
 from splatpass.features import find_tracks
-from splatpass.guide import guide, still_points
+from splatpass.guide import guide, stays_in_place, still_depth, still_points
 from splatpass.media import Shot, open_shot, read_frames
 from splatpass.motion import find_moving
 from splatpass.scene import Cameras, Splats, Tracks
@@ -144,7 +144,9 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
                 tracks, count, shot.width, shot.height, options.pitch, focal
             )
         except NoParallaxError as error:
-            if not options.depth_model:
+            # A camera that turns on the spot shows no depth either, and is not one still pose.
+            still = stays_in_place(tracks, count, shot.width, shot.height)
+            if not (options.depth_model and still):
                 raise
             log.warning("%s: one still camera, and the depth of the model alone", error)
             cameras = _still_cameras(count, shot.width, shot.height, focal, options.pitch)
@@ -181,7 +183,10 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
         start = points
         if still:
             start = still_points(on_cpu, relative[len(on_cpu) // 2], SCENE_RADIUS).cuda()
-            depth = _still_depth(on_cpu, relative, start.cpu())
+            # From the units of the model to those of the points the splats start from.
+            _, at_start = on_cpu.project(len(on_cpu) // 2, start.cpu())
+            depth = still_depth(relative)
+            depth = depth * float(at_start.median() / depth[len(on_cpu) // 2].median())
             held = depth, torch.ones_like(depth)
         else:
             sightings = Tracks(kept.frame.cpu(), kept.point.cpu(), kept.xy.cpu())
@@ -268,13 +273,6 @@ def _still_cameras(
     rotation = eye @ level_axes(eye, pitch).T
     center = torch.zeros(frames, 3, dtype=torch.float64)
     return Cameras(width, height, float(focal), rotation, center)
-
-
-def _still_depth(cameras: Cameras, relative: torch.Tensor, start: torch.Tensor) -> torch.Tensor:
-    """The depth of every frame of a still camera, in the units of the points it starts from."""
-    middle = relative[len(relative) // 2]
-    _, depth = cameras.project(len(cameras) // 2, start)
-    return relative * (float(depth.median()) / float(middle.median()))
 
 
 def _measure(

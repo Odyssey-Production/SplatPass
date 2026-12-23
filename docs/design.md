@@ -81,6 +81,9 @@ of a pixel is the track error over the parallax the cameras have on it, at the d
 below 0.01 the weight is zero, above 0.05 it is full. A pixel with no still track near it has the
 full weight, as nothing else tells its depth.
 
+The model is run, and downloaded, even when no pixel ends up guided: telling that needs the depth of
+the model where there is no track. Its sky value is not used by the training yet.
+
 The model does not choose the lens: on a shot where the solve doubts it, angles of view of 71 to 107
 degrees left the same difference between the model and the tracks, about 6 %.
 
@@ -93,7 +96,8 @@ degrees left the same difference between the model and the tracks, about 6 %.
 
 ## Behaviour to guarantee
 
-- A camera that does not travel cannot be solved. It is taken as one still pose, with a lens of 60
+- A camera that does not travel cannot be solved. One that turns on the spot is refused. One that
+  stays in place is taken as one still pose, with a lens of 60
   degrees across unless `--fov` gives it, and the depth of the model alone. With `--no-depth-model`
   it is refused, with the measured parallax in the message.
 - The range of focal lengths that explain the shot is logged, found by solving again with the lens held

@@ -28,6 +28,8 @@ STRIDE = 4
 """The parallax is measured on one pixel of the model out of this many, each way."""
 VIEWS = 16
 """Cameras against which the parallax is measured."""
+STILL_PX = 1.0
+"""A camera stays in place when the still part of the picture moves less than this, at 1080p."""
 
 
 def fit(model: Tensor, depth: Tensor) -> tuple[float, float]:
@@ -107,6 +109,41 @@ def guide(cameras: Cameras, points: Tensor, tracks: Tracks, model: Tensor) -> tu
         100 * float((weight >= 1).float().mean()),
     )
     return depth, weight
+
+
+def stays_in_place(tracks: Tracks, frames: int, width: int, height: int) -> bool:
+    """Whether the camera neither travels nor turns, as far as the tracks tell.
+
+    Frames an eighth of the shot apart are compared, by the quarter of their points that move
+    least: the still part of the picture, when much of it moves.
+    """
+    gap = max(1, frames // 8)
+    moved = []
+    for first in range(0, frames - gap, max(1, gap // 2)):
+        rows, other = tracks.frame == first, tracks.frame == first + gap
+        table = torch.full((int(tracks.point.max()) + 1, 2), torch.nan).to(tracks.xy)
+        table[tracks.point[rows]] = tracks.xy[rows]
+        step = (tracks.xy[other] - table[tracks.point[other]]).norm(dim=-1)
+        step = step[step.isfinite()]
+        if len(step) >= LEAST_TRACKS:
+            moved.append(float(step.quantile(0.25)))
+    if not moved:
+        return False
+    return float(torch.tensor(moved).median()) < STILL_PX * min(width, height) / 1080
+
+
+def still_depth(relative: Tensor) -> Tensor:
+    """The depth of every frame of a camera that stays in place, at the scale of the middle one.
+
+    The model gives each frame its own scale. A pixel shows the same thing in most frames, so the
+    median ratio to the middle frame is the ratio of the scales.
+
+    Args:
+        relative: Frames x h x w relative depth, as the model gives it.
+    """
+    middle = relative[len(relative) // 2]
+    scale = torch.stack([(middle / frame.clamp_min(1e-9)).median() for frame in relative])
+    return relative * scale[:, None, None]
 
 
 def still_points(cameras: Cameras, depth: Tensor, radius: float) -> Tensor:
