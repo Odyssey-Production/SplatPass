@@ -21,8 +21,8 @@ log = logging.getLogger(__name__)
 
 GAP = 3
 """Frames to the frame compared with to find the region: slow things show over a longer time."""
-FLOOR_PX = 0.25
-"""Least own motion counted, in pixels per frame in a picture 1512 wide."""
+FLOOR_PX = 0.32
+"""Least own motion counted, in pixels per frame at 1080p."""
 ABOVE_MEDIAN = 3.0
 """The threshold is also this many times the median of the picture: its noise is not motion."""
 WINDOW = 13
@@ -153,7 +153,7 @@ def _region(speed: Tensor) -> Tensor:
     height, width = speed.shape
     moved = speed[speed > 0]
     usual = float(moved.median()) if len(moved) else 0.0
-    mask = (speed > max(FLOOR_PX * width / 1512, ABOVE_MEDIAN * usual)).cpu().numpy()
+    mask = (speed > max(FLOOR_PX * min(width, height) / 1080, ABOVE_MEDIAN * usual)).cpu().numpy()
     _, label, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
     kept = np.asarray(stats)[:, cv2.CC_STAT_AREA] >= SPECK * width * height
     kept[0] = False

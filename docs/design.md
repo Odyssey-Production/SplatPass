@@ -8,7 +8,8 @@ without tuning for the shot.
 Fixed decisions:
 
 - Splats only: no depth model, no segmentation model.
-- Feature extraction, matching, camera solve, training and motion run on the GPU.
+- Feature extraction, matching, camera solve and training run on the GPU. The optical flow of the motion
+  step runs on the CPU (OpenCV DIS), the rest of that step on the GPU.
 - No client data in the repository: no footage, frame, path, or shot name. Tests make their own shots.
 
 ## Steps
@@ -72,7 +73,7 @@ the moving region and the own motion in the work folder.
 
 The own motion of a frame is the dense optical flow (OpenCV DIS, full size) minus the flow that the
 camera gives to the depth of the splats. The region is where the median own motion of 13 frames,
-measured over 3 frames, is above both 0.25 px a frame at 1512 wide and 3 times the median of the
+measured over 3 frames, is above both 0.32 px a frame at 1080p and 3 times the median of the
 picture. That median serves the region only: the own motion that is kept, from one frame to the next,
 is not smoothed. A splat moves when it is seen in the region in more than half of the frames that see
 it.

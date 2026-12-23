@@ -13,7 +13,7 @@ Third-party work that SplatPass uses. Update this file in the same pull request 
 | [PyTorch](https://pytorch.org) | all GPU computing | BSD 3-Clause |
 | [NumPy](https://numpy.org) | arrays | BSD 3-Clause |
 | [SciPy](https://scipy.org) | grouping matches into tracks | BSD 3-Clause |
-| [OpenCV](https://opencv.org) | reading image sequences | Apache 2.0 |
+| [OpenCV](https://opencv.org) | reading image sequences, resizing, the optical flow and the moving region | Apache 2.0 |
 | [OpenEXR](https://openexr.com) | writing the passes | BSD 3-Clause |
 | [FFmpeg](https://ffmpeg.org) | decoding video, called as a separate program | LGPL 2.1+ or GPL 2+, by build |
 
