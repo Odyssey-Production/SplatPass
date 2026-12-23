@@ -6,6 +6,8 @@ Third-party work that SplatPass uses. Update this file in the same pull request 
 |---|---|---|
 | [gsplat](https://github.com/nerfstudio-project/gsplat) | training and drawing the splats | Apache 2.0 |
 | [PopSift](https://github.com/alicevision/popsift) | SIFT features on the GPU; compiled on the user's machine, or shipped compiled in the Windows package (source: the commit pinned in `src/splatpass/popsift.py`) | MPL 2.0 |
+| [uv](https://github.com/astral-sh/uv) | installing Python and the packages at the first run of the Windows package | Apache 2.0 or MIT |
+| [CPython](https://www.python.org), built by [python-build-standalone](https://github.com/astral-sh/python-build-standalone) | the Python the package installs for itself | PSF License |
 | [CMake](https://cmake.org) | compiling PopSift | BSD 3-Clause |
 | [Ninja](https://ninja-build.org) | compiling the GPU code | Apache 2.0 |
 | [PyTorch](https://pytorch.org) | all GPU computing | BSD 3-Clause |

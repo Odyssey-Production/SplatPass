@@ -1,6 +1,8 @@
 import shutil
 import subprocess
 
+import pytest
+
 from splatpass import check, cli
 
 
@@ -21,3 +23,11 @@ def test_another_cuda_toolkit_is_told(monkeypatch) -> None:
     answer = subprocess.CompletedProcess([], 0, "Cuda compilation tools, release 11.8, V11.8.89")
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: answer)
     assert "version 11.8" in check._cuda_toolkit({})
+
+
+@pytest.mark.parametrize("version, wanted", [("452.06", "too old"), ("621.24", None)])
+def test_an_old_driver_is_told(monkeypatch, version, wanted) -> None:
+    answer = subprocess.CompletedProcess([], 0, f"{version}\n")
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: answer)
+    problem = check._driver()
+    assert problem is None if wanted is None else wanted in problem
