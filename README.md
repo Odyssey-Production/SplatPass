@@ -24,7 +24,9 @@ An AI-generated shot and its passes. `Depth` is shown with near in white. Motion
 | `Opacity` | opacity of the splats: how much of the pixel the scene covers |
 | 3D camera | the solved camera, animated, in a USD file, in the axes and units of `WorldP` |
 
-There is no depth model and no segmentation model: everything comes from splats trained on the shot.
+The passes come from splats trained on the shot. Where the camera moves too little for them to tell
+depth, and for the sky, a depth model (DA3MONO-LARGE, Apache 2.0, 1.3 GB, downloaded at first use)
+is there to guide them; the training does not use it yet.
 Scale and axes are relative; a distance measured in one frame gives them in metres (`--measure`).
 
 ## Requirements
