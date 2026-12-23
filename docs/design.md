@@ -7,9 +7,9 @@ without tuning for the shot.
 
 Fixed decisions:
 
-- The passes come from the splats. A depth model (`depth.py`, DA3MONO-LARGE) is to guide them where
-  parallax cannot tell depth and to find the sky; it does not write any pass, and no run uses it
-  yet. No other model, and none limited to non-commercial use.
+- The passes come from the splats. A depth model (`depth.py`, DA3MONO-LARGE) guides their training
+  where parallax cannot tell depth (`guide.py`); it does not write any pass. No other model, and
+  none limited to non-commercial use.
 - Feature extraction, matching, camera solve, training and motion run on the GPU. The optical flow of
   the region step runs on the CPU (OpenCV DIS).
 - No client data in the repository: no footage, frame, path, or shot name. Tests make their own shots.
@@ -82,6 +82,20 @@ flow that the camera gives to the depth of the splats. The region is where the m
 the picture. That median serves the region only: the own motion that is kept, from one frame to the
 next, is not smoothed.
 
+## Depth guide
+
+The relative depth of the model is fitted to the still tracks of each frame, with one scale and one
+shift, steadied over the frames. The training is then held to it with a weight per pixel. The doubt
+of a pixel is the track error over the parallax the cameras have on it, at the depth of the model:
+below 0.01 the weight is zero, above 0.05 it is full. A pixel with no still track near it has the
+full weight, as nothing else tells its depth.
+
+The model is run, and downloaded, even when no pixel ends up guided: telling that needs the depth of
+the model where there is no track. Its sky value is not used by the training yet.
+
+The model does not choose the lens: on a shot where the solve doubts it, angles of view of 71 to 107
+degrees left the same difference between the model and the tracks, about 6 %.
+
 ## Conventions
 
 - Camera axes: X right, Y down, Z forward. World axes: X right, Y away, Z up.
@@ -91,7 +105,10 @@ next, is not smoothed.
 
 ## Behaviour to guarantee
 
-- A camera that does not travel is refused, with the measured parallax in the message.
+- A camera that does not travel cannot be solved. One that turns on the spot is refused. One that
+  stays in place is taken as one still pose, with a lens of 60
+  degrees across unless `--fov` gives it, and the depth of the model alone. With `--no-depth-model`
+  it is refused, with the measured parallax in the message.
 - The range of focal lengths that explain the shot is logged, found by solving again with the lens held
   on each side. A wide range is warned about, not refused: the best lens is used.
 - `Normal` is checked against the exact normal of the synthetic relief, by its median angle error.

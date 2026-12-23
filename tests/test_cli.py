@@ -88,7 +88,7 @@ def test_the_whole_chain_then_again_from_the_work_folder(tmp_path, caplog) -> No
     torch.cuda.empty_cache()
     with caplog.at_level(logging.INFO):
         assert cli.main([*arguments, "--first-frame", "1001"]) == 0
-    assert caplog.text.count("from the work folder") == 6
+    assert caplog.text.count("from the work folder") == 7
     assert (out / "plate_v1.1006.exr").is_file()
     with OpenEXR.File(str(out / "plate_v1.1006.exr"), separate_channels=True) as file:
         np.testing.assert_allclose(file.channels()["plate_v1.WorldP.X"].pixels, first, atol=1e-4)
