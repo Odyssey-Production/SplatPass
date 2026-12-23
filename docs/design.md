@@ -75,8 +75,9 @@ The own motion of a frame is the dense optical flow (OpenCV DIS, full size) minu
 camera gives to the depth of the splats. The region is where the median own motion of 13 frames,
 measured over 3 frames, is above both 0.32 px a frame at 1080p and 3 times the median of the
 picture. That median serves the region only: the own motion that is kept, from one frame to the next,
-is not smoothed. A splat moves when it is seen in the region in more than half of the frames that see
-it.
+is not smoothed. A splat moves when more than 2 % of what it draws over the whole shot falls in the region: its
+weight in the pixels, so that a hidden splat counts for nothing. The share is low on purpose, so
+that a lump that hangs beside a moving thing, or appears for a moment, is laid back too.
 
 ## Conventions
 

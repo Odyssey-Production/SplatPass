@@ -3,7 +3,9 @@ import pytest
 import torch
 
 from splatpass import motion, render, train
+from splatpass.popsift import cache_folder
 from splatpass.scene import Cameras, Splats
+from splatpass.toolchain import compile_gsplat
 from synthetic import SyntheticShot, make_shot
 
 SCALE = 7.5
@@ -29,7 +31,15 @@ def measured(request, tmp_path, monkeypatch):
         depth = _depth(shot, frame)
         return None, depth, torch.ones_like(depth), {}
 
+    def weights(cameras, splats, frame, region):
+        # The points are the surface itself, one pixel each.
+        pixel, far = cameras.project(frame, splats.means)
+        column, row = pixel.floor().long().unbind(1)
+        seen = (far > 0) & (column >= 0) & (column < 640) & (row >= 0) & (row < 360)
+        return (region[row.clamp(0, 359), column.clamp(0, 639)] & seen).float(), seen.float()
+
     monkeypatch.setattr(motion, "draw", draw)
+    monkeypatch.setattr(motion, "_weights", weights)
     moving = motion.find_moving(_pictures(shot), cameras, splats, tmp_path)
     frames = [torch.load(motion.frame_file(tmp_path, i), weights_only=True) for i in range(12)]
     return request.param, shot, cameras, points, moving, frames  # one tuple per case
@@ -78,13 +88,22 @@ def test_specks_are_dropped_and_areas_grown() -> None:
     assert not region[140:170, 190:220].any()
 
 
-def test_a_splat_behind_the_drawn_surface_is_not_seen() -> None:
-    cameras = Cameras(64, 48, 50.0, torch.eye(3)[None], torch.zeros(1, 3))
-    means = torch.tensor([[0.0, 0.0, 2.0], [0.0, 0.0, 3.0]])
-    splats = Splats(means, None, None, None, None)
-    region = torch.ones(48, 64, dtype=torch.bool)
-    _, visible = motion._splats_in(cameras, splats, 0, region, torch.full((48, 64), 2.0))
-    assert visible.tolist() == [True, False]
+@pytest.mark.gpu
+def test_a_lump_in_the_region_a_third_of_the_time_moves() -> None:
+    compile_gsplat(cache_folder())
+    cameras = Cameras(64, 48, 50.0, torch.eye(3).repeat(9, 1, 1), torch.zeros(9, 3))
+    # A lump on the left, another on the right.
+    means = torch.tensor([[-0.6, 0.0, 2.0], [0.6, 0.0, 2.0]], device="cuda")
+    quats = torch.tensor([[1.0, 0.0, 0.0, 0.0]], device="cuda").repeat(2, 1)
+    scales, opacities = torch.full((2, 3), 0.1).cuda(), torch.full((2,), 0.9).cuda()
+    splats = Splats(means, quats, scales, opacities, torch.ones(2, 3).cuda())
+    taken, seen = torch.zeros(2).cuda(), torch.zeros(2).cuda()
+    for frame in range(9):
+        region = torch.zeros(48, 64, dtype=torch.bool, device="cuda")
+        region[:, :32] = frame < 3
+        inside, total = motion._weights(cameras, splats, frame, region)
+        taken, seen = taken + inside, seen + total
+    assert (taken > motion.SHARE * seen).tolist() == [True, False]
 
 
 def _find(still: bool, folder) -> tuple[float, float]:

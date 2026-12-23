@@ -2,7 +2,7 @@
 
 The dense flow between two frames is compared with the flow the camera alone would give to the
 depth of the splats. What is left is the own motion of the scene: the region where it is clear is
-the moving region of the frame, and a splat that is often in it moves. No depth model.
+the moving region of the frame, and a splat that draws in it moves. No depth model.
 """
 
 import logging
@@ -38,10 +38,10 @@ SPECK = 0.001
 """Moving areas smaller than this share of the picture are dropped."""
 GROWTH = 1 / 300
 """The region is grown by this share of the picture width."""
-SHARE = 0.5
-"""A splat moves when it is in the region in more than this share of the frames that see it."""
-BEHIND = 1.05
-"""A splat deeper than this times the drawn depth is hidden."""
+SHARE = 0.02
+"""A splat moves when more than this share of what it draws, over the shot, falls in the region.
+Little is enough: a lump that hangs beside a moving thing, or is there for a moment only, has to
+be laid back with the rest. From 0.1 upwards some are left floating."""
 THREADS = 16
 """Most CPU threads the flows use: half of them compute flows, two threads each."""
 COVERED = 0.1
@@ -91,12 +91,12 @@ def find_moving(
             while done < count and frame >= min(done + half, count - 1):
                 around = [held[i][0] for i in range(max(0, done - half), frame + 1) if i in held]
                 region = _region(_steady_speed(around))
-                _, own, known, depth = held[done]
+                _, own, known = held[done]
                 data = {"region": region.cpu(), "own": own.cpu(), "known": known.cpu()}
                 torch.save(data, frame_file(folder, done))
-                inside, visible = _splats_in(cameras, splats, done, region, depth)
-                seen += visible
-                taken += visible & inside
+                inside, total = _weights(cameras, splats, done, region)
+                taken += inside
+                seen += total
                 held.pop(done - half, None)
                 done += 1
     finally:
@@ -140,7 +140,7 @@ def _own_motion(
         depth, solid = depth.detach(), alpha.detach() > COVERED
         points = _world(cameras, frame, depth)
         over_gap = own(frame, far, to_far, points, solid)[0]
-        return over_gap, *own(frame, near, to_near, points, solid), depth
+        return over_gap, *own(frame, near, to_near, points, solid)
 
     source = iter(frames)
     grays: dict[int, np.ndarray] = {}
@@ -190,17 +190,18 @@ def _region(speed: Tensor) -> Tensor:
     return torch.from_numpy(grown.astype(bool)).to(speed.device)
 
 
-def _splats_in(
-    cameras: Cameras, splats: Splats, frame: int, region: Tensor, depth: Tensor
-) -> tuple[Tensor, Tensor]:
-    """Which splats fall in the region in this frame, and which are seen at all."""
-    pixel, far = cameras.project(frame, splats.means.to(cameras.center))
-    column, row = pixel.floor().long().unbind(1)
-    visible = (far > 0) & (column >= 0) & (column < cameras.width)
-    visible &= (row >= 0) & (row < cameras.height)
-    row, column = row.clamp(0, cameras.height - 1), column.clamp(0, cameras.width - 1)
-    visible &= far <= depth[row, column] * BEHIND
-    return region[row, column], visible
+def _weights(cameras: Cameras, splats: Splats, frame: int, region: Tensor) -> tuple[Tensor, Tensor]:
+    """How much every splat draws in the region of this frame, and in the whole picture.
+
+    The weight of a splat in a pixel is what its value counts in that pixel: a hidden splat
+    weighs nothing. The gradient of a render by the values gives its sum over the pixels.
+    """
+    values = torch.zeros(len(splats), 2).to(splats.means).requires_grad_()
+    with torch.enable_grad():
+        image = draw(splats, cameras, frame, values)[0]
+        total = (image[..., 0] * region).sum() + image[..., 1].sum()
+        (weight,) = torch.autograd.grad(total, values)
+    return weight[:, 0], weight[:, 1]
 
 
 def _pixel_grid(cameras: Cameras, like: Tensor) -> Tensor:

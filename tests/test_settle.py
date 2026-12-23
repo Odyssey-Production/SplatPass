@@ -55,11 +55,19 @@ def test_lumps_are_laid_back_on_the_scene(tmp_path) -> None:
     # Part of the lumps is not reported, as when dust is too slow to be seen moving.
     missed = moving & (torch.rand(len(splats), device="cuda") < 0.2)
     found = settle._stragglers(cameras, splats, moving & ~missed)
-    caught, others = int((found & missed).sum()), int((found & ~moving).sum())
-    print(f"stragglers: {caught} of {int(missed.sum())} missed, {others} others")
-    assert (found & missed).sum() > 0.8 * missed.sum()
-    # The training is not the same from run to run on a GPU: 35 to 170 of 7000 have been seen.
-    assert (found & ~moving).sum() < 0.05 * len(splats)
+    # Judged on all that truly slides and draws, marked or not: what the step marks changes with
+    # the training, and what draws nothing cannot be seen.
+    xy = trained.means[:, :2] / SCALE
+    slides = (xy - xy.new_tensor([0.3, 0.2])).norm(dim=-1) < 0.8
+    nowhere = torch.zeros(540, 960, device="cuda")
+    frames = range(0, 96, 8)
+    drawn = sum(motion._weights(cameras, splats, frame, nowhere)[1] for frame in frames)
+    shown = slides & (drawn > 1)
+    left = shown & ~(moving & ~missed) & ~found
+    others = int((found & ~moving).sum())
+    print(f"stragglers: {int(left.sum())} of {int(shown.sum())} lumps left, {others} others")
+    assert left.sum() < 0.05 * shown.sum()
+    assert others < 0.05 * len(splats)
     settled = settle.settle(images, cameras, splats, moving & ~missed, steps=1000)
 
     frame = 32
