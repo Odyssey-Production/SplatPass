@@ -5,6 +5,7 @@ is started again with other export options, does not compute it twice.
 """
 
 import argparse
+import functools
 import logging
 import math
 import re
@@ -20,7 +21,7 @@ import torch
 
 from splatpass import cache
 from splatpass.check import requirements
-from splatpass.depth import SIZE, is_expected, weights_file
+from splatpass.depth import SIZE, estimate, fetch_weights, is_expected, load_model, weights_file
 from splatpass.export import (
     check_measure,
     export,
@@ -29,12 +30,13 @@ from splatpass.export import (
     write_camera,
 )
 from splatpass.features import find_tracks
+from splatpass.guide import guide, stays_in_place, still_depth, still_points
 from splatpass.media import Shot, open_shot, read_frames
 from splatpass.motion import find_moving
 from splatpass.region import frame_file, write_regions
 from splatpass.scene import Cameras, Splats, Tracks
 from splatpass.settle import settle
-from splatpass.solve import solve
+from splatpass.solve import SCENE_RADIUS, NoParallaxError, level_axes, solve
 from splatpass.timing import time_steps
 from splatpass.train import train
 
@@ -42,7 +44,10 @@ log = logging.getLogger("splatpass")
 
 BYTES_PER_PIXEL = 35
 """Size of the written passes, measured on a real shot: 72 MB for a frame of 1920 x 1080."""
-STEPS = 7
+STEPS = 8
+STILL_FOV = 60.0
+"""Horizontal angle of view of a camera that stays in place, unless --fov gives it: a still camera
+does not show its lens."""
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -136,20 +141,74 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     measured = None if measure is None else _index(numbers, measure[0])
 
     def camera() -> dict[str, Any]:
-        cameras, points, _ = solve(tracks, count, shot.width, shot.height, options.pitch, focal)
+        try:
+            cameras, points, kept = solve(
+                tracks, count, shot.width, shot.height, options.pitch, focal
+            )
+        except NoParallaxError as error:
+            # A camera that turns on the spot shows no depth either, and is not one still pose.
+            still = stays_in_place(tracks, count, shot.width, shot.height)
+            if not (options.depth_model and still):
+                raise
+            log.warning("%s: one still camera, and the depth of the model alone", error)
+            cameras = _still_cameras(count, shot.width, shot.height, focal, options.pitch)
+            points = cameras.center[:0]
+            kept = Tracks(tracks.frame[:0], tracks.point[:0], tracks.xy[:0])
         lens = {"focal": float(cameras.focal)}
-        return lens | {"rotation": cameras.rotation, "center": cameras.center, "points": points}
+        poses = {"rotation": cameras.rotation, "center": cameras.center, "points": points}
+        return lens | poses | {"frame": kept.frame, "point": kept.point, "xy": kept.xy}
 
-    chosen = {"focal": focal, "pitch": options.pitch}
+    chosen = {"focal": focal, "pitch": options.pitch, "depth_model": options.depth_model}
     data, key = step(2, "camera", "solve", key, chosen, camera)
     cameras = Cameras(shot.width, shot.height, data["focal"], data["rotation"], data["center"])
     points = data["points"]
-    _tell_time_faults(time_steps(cameras, tracks), numbers)
+    kept = Tracks(data["frame"], data["point"], data["xy"])
+    still = len(points) == 0
+    if not still:
+        _tell_time_faults(time_steps(cameras, tracks), numbers)
+
+    model = None
+    if options.depth_model:
+
+        def depths() -> dict[str, Any]:
+            return estimate(read_frames(shot), load_model(fetch_weights(), "cuda"))
+
+        model, key = step(3, "depth", "depth", key, {}, depths)
+
+    @functools.cache
+    def held() -> tuple[torch.Tensor, torch.Tensor]:
+        """The depth of the model, fitted to the scene, and its weight, on the CPU."""
+        assert model is not None
+        on_cpu = Cameras(
+            shot.width, shot.height, cameras.focal, cameras.rotation.cpu(), cameras.center.cpu()
+        )
+        relative = model["depth"].float().cpu()
+        if not still:
+            sightings = Tracks(kept.frame.cpu(), kept.point.cpu(), kept.xy.cpu())
+            return guide(on_cpu, points.cpu(), sightings, relative, model["sky"].cpu())
+        # From the units of the model to those of the points the splats start from.
+        middle = len(on_cpu) // 2
+        _, at_start = on_cpu.project(middle, start_points().cpu())
+        followed = Tracks(tracks.frame.cpu(), tracks.point.cpu(), tracks.xy.cpu())
+        depth = still_depth(relative, followed, shot.width, shot.height)
+        depth = depth * float(at_start.median() / depth[middle].median())
+        return depth, torch.ones_like(depth)
+
+    def start_points() -> torch.Tensor:
+        if not still:
+            return points
+        assert model is not None
+        on_cpu = Cameras(
+            shot.width, shot.height, cameras.focal, cameras.rotation.cpu(), cameras.center.cpu()
+        )
+        middle = model["depth"][len(on_cpu) // 2].float().cpu()
+        return still_points(on_cpu, middle, SCENE_RADIUS).cuda()
 
     def training() -> dict[str, Any]:
-        return vars(train(read_frames(shot), cameras, points))
+        guided = None if model is None else (*held(), model["sky"].float().cpu())
+        return vars(train(read_frames(shot), cameras, start_points(), guide=guided))
 
-    data, key = step(3, "splats", "train", key, {}, training)
+    data, key = step(4, "splats", "train", key, {"depth_model": options.depth_model}, training)
     splats = Splats(**data)
 
     # One file per frame, in the folder of the step: a shot does not fit in memory.
@@ -161,18 +220,18 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
         write_regions(read_frames(shot), cameras, splats, frames)
         return {}
 
-    step(4, "region", "region", key, {}, regions)
+    step(5, "region", "region", key, {}, regions)
 
     def motion() -> dict[str, Any]:
         return {"moving": find_moving(read_frames(shot), cameras, splats)}
 
-    data, key = step(5, "motion", "motion", key, {}, motion)
+    data, key = step(6, "motion", "motion", key, {}, motion)
     moving = data["moving"]
 
     def settling() -> dict[str, Any]:
         return vars(settle(read_frames(shot), cameras, splats, moving))
 
-    data, key = step(6, "settled", "settle", key, {}, settling)
+    data, key = step(7, "settled", "settle", key, {}, settling)
     splats = Splats(**data)
 
     log.info("step %d/%d: export", STEPS, STEPS)
@@ -229,6 +288,17 @@ def _focal(fov: float | None, width: int) -> float | None:
     if not 0 < fov < 180:
         raise ValueError(f"--fov is an angle between 0 and 180 degrees, not {fov}")
     return width / 2 / math.tan(math.radians(fov) / 2)
+
+
+def _still_cameras(
+    frames: int, width: int, height: int, focal: float | None, pitch: float | None
+) -> Cameras:
+    """The same camera for every frame, at the origin of level world axes."""
+    focal = focal or width / 2 / math.tan(math.radians(STILL_FOV) / 2)
+    eye = torch.eye(3, dtype=torch.float64).expand(frames, 3, 3)
+    rotation = eye @ level_axes(eye, pitch).T
+    center = torch.zeros(frames, 3, dtype=torch.float64)
+    return Cameras(width, height, float(focal), rotation, center)
 
 
 def _measure(
@@ -318,6 +388,12 @@ def _parser() -> argparse.ArgumentParser:
         nargs=6,
         metavar=("FRAME", "X1", "Y1", "X2", "Y2", "METRES"),
         help="real units: two pixels of a frame, from its bottom left, and their distance",
+    )
+    add(
+        "--no-depth-model",
+        dest="depth_model",
+        action="store_false",
+        help="train without the depth model; a camera that does not travel then cannot be done",
     )
     add("--work", type=Path, help="where each step keeps its result; <output>/work by default")
     return parser
