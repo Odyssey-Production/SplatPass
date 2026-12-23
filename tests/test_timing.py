@@ -32,6 +32,12 @@ def test_skipped_and_repeated_frames_are_found() -> None:
     assert steps == expected and sorted(set(steps)) == [0, 1, 2]
 
 
+def test_a_skip_just_before_the_end_is_found() -> None:
+    kept = list(range(40))
+    kept.remove(38)
+    assert time_steps(*_shot(kept)) == [b - a for a, b in pairwise(kept)]
+
+
 def test_a_jolt_of_the_camera_alone_is_no_skip() -> None:
     cameras, tracks = _shot(list(range(40)))
     cameras.center[20] += 0.3

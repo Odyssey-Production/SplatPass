@@ -12,7 +12,10 @@ from splatpass.scene import Cameras, Tracks
 AROUND = 5
 """Frames on each side whose median step is the usual one."""
 SKIPPED = 1.5
-"""A step this many times the usual one, for the camera and the picture, is a skip."""
+"""A step this many times the usual one, on the mean of the camera and the picture, is a skip."""
+SKIPPED_EACH = 1.3
+"""Both have to be this many times the usual one. No step that is not a skip has been seen with
+both above it."""
 REPEATED = 0.25
 """A step under this share of the usual one, for both, is a repeat."""
 MIN_PX = 0.2
@@ -49,7 +52,7 @@ def time_steps(cameras: Cameras, tracks: Tracks) -> list[int]:
         step = 1
         if usual_picture > MIN_PX and usual_camera > 0:
             seen, travelled = float(picture[i]) / usual_picture, float(camera[i]) / usual_camera
-            if min(seen, travelled) > SKIPPED:
+            if min(seen, travelled) > SKIPPED_EACH and seen + travelled > 2 * SKIPPED:
                 step = max(2, round((seen + travelled) / 2))
             elif max(seen, travelled) < REPEATED:
                 step = 0
