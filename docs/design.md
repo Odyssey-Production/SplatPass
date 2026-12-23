@@ -7,23 +7,28 @@ without tuning for the shot.
 
 Fixed decisions:
 
-- Splats only: no depth model, no segmentation model.
-- Feature extraction, matching, camera solve and training run on the GPU. The optical flow of the motion
-  step runs on the CPU (OpenCV DIS), the rest of that step on the GPU.
+- The passes come from the splats. A depth model (`depth.py`, DA3MONO-LARGE) is to guide them where
+  parallax cannot tell depth and to find the sky; it does not write any pass, and no run uses it
+  yet. No other model, and none limited to non-commercial use.
+- Feature extraction, matching, camera solve, training and motion run on the GPU. The optical flow of
+  the region step runs on the CPU (OpenCV DIS).
 - No client data in the repository: no footage, frame, path, or shot name. Tests make their own shots.
 
 ## Steps
 
-Each step is one module with one public entry point. It reads and writes the types of `scene.py`, not
-the files of another step.
+Each step is one module, which may have several entry points. It reads and writes the types of
+`scene.py`, not the files of another step. The motion step writes one file per frame, because a shot
+does not fit in memory.
 
 | Step | Module | In → out |
 |---|---|---|
 | Read | `media.py` | video or image folder → frames, size, rate |
 | Features | `features.py` | frames → tracks (frame, point, pixel) |
 | Camera | `solve.py` | tracks → one lens, one pose per frame, points |
+| Time | `timing.py` | cameras, tracks → frames skipped and repeated, logged |
 | Splats | `train.py` | frames, cameras, points → splats |
-| Motion | `motion.py` | frames, cameras, splats → own motion and moving region per frame, moving splats |
+| Region | `region.py` | frames, cameras, splats → own motion and moving region per frame |
+| Motion | `motion.py` | frames, cameras, splats → motion per frame and per splat |
 | Settle | `settle.py` | splats, motion → moving splats put back near the still scene around them |
 | Export | `export.py` | cameras, splats → EXR files and the USD camera |
 
@@ -68,16 +73,14 @@ Every frame is one EXR, `<shot>.<number>.exr`, 32-bit float, losslessly compress
 those of the pictures of the shot when they have some, else they start at 1001; the first one can be
 chosen.
 
-Motion is an internal step, not an output: it tells which splats to settle, and keeps for every frame
-the moving region and the own motion in the work folder.
+Motion is an internal step, not an output: it only tells which splats to settle.
 
-The own motion of a frame is the dense optical flow (OpenCV DIS, full size) minus the flow that the
-camera gives to the depth of the splats. The region is where the median own motion of 13 frames,
-measured over 3 frames, is above both 0.32 px a frame at 1080p and 3 times the median of the
-picture. That median serves the region only: the own motion that is kept, from one frame to the next,
-is not smoothed. A splat moves when more than 2 % of what it draws over the whole shot falls in the region: its
-weight in the pixels, so that a hidden splat counts for nothing. The share is low on purpose, so
-that a lump that hangs beside a moving thing, or appears for a moment, is laid back too.
+The region step keeps for every frame, in the work folder, the own motion and the moving region; no
+later step reads them yet. The own motion is the dense optical flow (OpenCV DIS, full size) minus the
+flow that the camera gives to the depth of the splats. The region is where the median own motion of
+13 frames, measured over 3 frames, is above both 0.32 px a frame at 1080p and 3 times the median of
+the picture. That median serves the region only: the own motion that is kept, from one frame to the
+next, is not smoothed.
 
 ## Conventions
 
@@ -106,9 +109,11 @@ that a lump that hangs beside a moving thing, or appears for a moment, is laid b
 - The depth of moving things is that of their surroundings, not measured.
 - Beside something near that hides the scene behind it, the depth of what moves comes out too near,
   by up to 20 % on a steep synthetic relief.
-- When most of the picture moves, the threshold rises with it and the moving things are missed.
-- Thin, slow dust, at the edges of a cloud or far away, is not in the moving region.
-- Where the splats cover nothing, or the point leaves the picture, the own motion is not measured:
-  the frame file says where it is known.
-- Behind near things that hide and show the scene, the flow is wrong and can be taken for motion.
-- Each frame keeps 5 bytes per pixel in the work folder: 2 GB for 200 frames of 1920 x 1080.
+- With a camera that travels fast, the noise of the flow marks still ground as moving, and slow dust
+  is missed. The noise follows `d`, the median shift in pixels per frame at 1080p that a 1 % error of
+  depth would cause. The way to fix it is to raise the limits of `motion.py` with it: slow above
+  `max(0.2, d)`, fast above `max(0.5, 2.5 d)`. No real shot has needed it so far.
+- The region: when most of the picture moves, its threshold rises and moving things are missed; thin,
+  slow dust is not in it; behind near things that hide and show the scene, the flow can be taken for
+  motion. Where the splats cover nothing the own motion is not measured, and the frame file says so.
+  Each frame keeps 5 bytes per pixel in the work folder: 2 GB for 200 frames of 1920 x 1080.

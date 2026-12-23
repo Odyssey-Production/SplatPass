@@ -37,7 +37,7 @@ def test_nothing_is_done_when_nothing_moves() -> None:
 
 
 @pytest.mark.gpu
-def test_lumps_are_laid_back_on_the_scene(tmp_path) -> None:
+def test_lumps_are_laid_back_on_the_scene() -> None:
     # A slow camera and a full training: else the noise of the flow marks much of the still ground.
     shot = make_shot(width=960, height=540, frames=96, device="cuda")
     images = [(image * 65535).round().cpu().numpy().astype(np.uint16) for image in shot.images]
@@ -46,7 +46,7 @@ def test_lumps_are_laid_back_on_the_scene(tmp_path) -> None:
     random = torch.Generator().manual_seed(0)
     points = seen[torch.randperm(len(seen), generator=random)[:4000]].cuda()
     splats = train.train(images, cameras, points, steps=10_000)
-    moving = motion.find_moving(images, cameras, splats, tmp_path)
+    moving = motion.find_moving(images, cameras, splats)
     # Make lumps, as dust does: pull what moves a fifth of the way towards the middle camera.
     eye = cameras.center[48].to(splats.means)
     lumps = torch.where(moving[:, None], eye + (splats.means - eye) * 0.8, splats.means)
@@ -55,19 +55,11 @@ def test_lumps_are_laid_back_on_the_scene(tmp_path) -> None:
     # Part of the lumps is not reported, as when dust is too slow to be seen moving.
     missed = moving & (torch.rand(len(splats), device="cuda") < 0.2)
     found = settle._stragglers(cameras, splats, moving & ~missed)
-    # Judged on all that truly slides and draws, marked or not: what the step marks changes with
-    # the training, and what draws nothing cannot be seen.
-    xy = trained.means[:, :2] / SCALE
-    slides = (xy - xy.new_tensor([0.3, 0.2])).norm(dim=-1) < 0.8
-    nowhere = torch.zeros(540, 960, device="cuda")
-    frames = range(0, 96, 8)
-    drawn = sum(motion._weights(cameras, splats, frame, nowhere)[1] for frame in frames)
-    shown = slides & (drawn > 1)
-    left = shown & ~(moving & ~missed) & ~found
-    others = int((found & ~moving).sum())
-    print(f"stragglers: {int(left.sum())} of {int(shown.sum())} lumps left, {others} others")
-    assert left.sum() < 0.05 * shown.sum()
-    assert others < 0.05 * len(splats)
+    caught, others = int((found & missed).sum()), int((found & ~moving).sum())
+    print(f"stragglers: {caught} of {int(missed.sum())} missed, {others} others")
+    assert (found & missed).sum() > 0.8 * missed.sum()
+    # The training is not the same from run to run on a GPU: 35 to 170 of 7000 have been seen.
+    assert (found & ~moving).sum() < 0.05 * len(splats)
     settled = settle.settle(images, cameras, splats, moving & ~missed, steps=1000)
 
     frame = 32

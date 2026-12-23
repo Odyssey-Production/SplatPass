@@ -8,12 +8,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -36,3 +41,30 @@ jobs:
       # The runner has no GPU: tests marked "gpu" run on the developer's machine, see CONTRIBUTING.md.
       - run: uv run pytest -m "not gpu"
       - run: uv build
+      # The built package replaces the sources, so that a file left out of it is seen.
+      - name: Use the built package
+        run: |
+          uv pip install --no-deps --reinstall dist/*.whl
+          uv run --no-sync splatpass --help
+          uv run --no-sync python - <<'EOF'
+          from pathlib import Path
+
+          import splatpass.cli
+
+          installed = Path(splatpass.__file__).parent
+          assert "site-packages" in installed.parts, installed
+          for source in Path("src/splatpass").rglob("*"):
+              if source.is_file() and "__pycache__" not in source.parts:
+                  assert (installed / source.relative_to("src/splatpass")).is_file(), source
+          EOF
+  # The launcher and the package are for Windows: their tests are skipped or mean less elsewhere.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest tests/test_launcher.py tests/test_zip.py
