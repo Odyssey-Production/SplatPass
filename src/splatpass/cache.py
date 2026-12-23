@@ -9,6 +9,7 @@ import ast
 import hashlib
 import json
 import platform
+import time
 from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
@@ -17,6 +18,30 @@ from typing import Any
 import torch
 
 PACKAGE = Path(__file__).parent
+TRIES = 20
+"""How often a replacement is tried, half a second apart, while another program holds the file."""
+
+
+def replace(part: Path, path: Path) -> None:
+    """Move a finished file to its name, over the one that may be there.
+
+    Windows refuses while another program has the file open: an antivirus or an indexer for a
+    moment, a viewer for longer.
+
+    Raises:
+        PermissionError: The file stayed held.
+    """
+    for _ in range(TRIES - 1):
+        try:
+            part.replace(path)
+            return
+        except PermissionError:
+            time.sleep(0.5)
+    try:
+        part.replace(path)
+    except PermissionError as error:
+        message = f"cannot replace {path}: another program has it open; close it and run again"
+        raise PermissionError(message) from error
 
 
 def sources(module: str) -> list[Path]:
@@ -110,5 +135,5 @@ def cached(
     # The result appears only once complete.
     part = data.with_suffix(".part")
     torch.save(result, part)
-    part.replace(data)
+    replace(part, data)
     return result, False
