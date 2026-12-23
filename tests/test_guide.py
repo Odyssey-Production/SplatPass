@@ -40,9 +40,9 @@ def test_a_wrong_model_depth_does_not_guide_where_the_camera_tells_it() -> None:
     wrong = truth * (1 + 0.3 * torch.sin(torch.linspace(0, 9, 320)))
     _, weight = guide.guide(cameras, points, tracks, wrong)
     # Left of the middle there are still tracks, and the camera travels.
-    assert float(weight[:, 40:140, 40:120].max()) == 0
+    assert float(weight[:, 40:140, 40:120].max()) < guide.FLOOR + 0.1
     # On the far right there is no track, so nothing tells but the model.
-    assert float(weight[:, :, 250:].min()) == 1
+    assert float(weight[:, :, 250:].min()) > 0.99
 
 
 def test_a_relative_depth_is_fitted_to_the_scene() -> None:
@@ -54,7 +54,7 @@ def test_a_relative_depth_is_fitted_to_the_scene() -> None:
 def test_without_parallax_the_model_guides_everywhere() -> None:
     cameras, points, tracks, truth = _scene(0.001)
     _, weight = guide.guide(cameras, points, tracks, truth)
-    assert float(weight.min()) == 1
+    assert float(weight.min()) == pytest.approx(1)
 
 
 def test_points_to_start_from_lie_at_the_depth_given() -> None:
@@ -115,3 +115,58 @@ def test_the_depth_loss_pulls_the_right_way_and_only_where_weighted() -> None:
     # Too near: the loss falls when the depth grows.
     assert float(depth.grad[:, 6:].max()) < 0
     assert float(depth.grad[:, :2].abs().max()) == 0
+
+
+def test_the_depth_is_brought_onto_the_tracks_near_each_pixel() -> None:
+    """A model that is off on one side only, which one scale and shift cannot mend."""
+    cameras, points, tracks, truth = _scene(1.0)
+    wrong = truth.clone()
+    wrong[:, :, :80] *= 1.2
+    depth, _ = guide.guide(cameras, points, tracks, wrong)
+    assert float((depth / truth - 1).abs()[:, 40:140, 20:60].median()) < 0.05
+
+
+def test_a_track_does_not_correct_across_a_depth_edge() -> None:
+    """Tracks on a near wall the model has wrong, in front of a far one where there is no track."""
+    cameras, points, tracks, truth = _scene(1.0)
+    depth = truth.clone()
+    depth[:, :, :160] *= 1.2
+    depth[:, :, 200:] = truth.max() * 8
+    found, _ = guide.guide(cameras, points, tracks, depth)
+    # In the middle frame the tracks are all on the left half.
+    plain = found[6, :, 200:] / depth[6, :, 200:]
+    # The far wall keeps one ratio to the model, that of the fit: no correction, near the edge too.
+    assert float(plain.std() / plain.mean()) < 0.01
+
+
+def test_the_tracks_correct_nothing_in_the_sky() -> None:
+    cameras, points, tracks, truth = _scene(1.0)
+    sky = torch.zeros_like(truth)
+    sky[:, :60] = 1
+    # A model that is off everywhere, so that the tracks have something to correct.
+    wrong = truth.clone()
+    wrong[:, :, :80] *= 1.2
+    with_sky = guide.guide(cameras, points, tracks, wrong, sky)[0]
+    fitted = guide.guide(cameras, points, tracks, wrong, torch.ones_like(truth))[0]
+    torch.testing.assert_close(with_sky[:, :60], fitted[:, :60])
+    assert float((with_sky / fitted - 1).abs()[:, 60:].max()) > 0.01
+
+
+def test_a_fast_camera_gets_a_shorter_window() -> None:
+    assert guide._window(_tracks(0.0, 0.0), 15.0) == guide.WINDOW
+    assert guide._window(_tracks(6.0, 0.0), 15.0) == 3
+    assert guide._window(_tracks(40.0, 0.0), 15.0) == 1
+
+
+def test_the_depth_loss_asks_for_the_shape_but_not_on_the_sky() -> None:
+    target = torch.full((40, 40), 5.0)
+    drawn, weight = torch.ones_like(target), torch.ones_like(target)
+    bumps = target * (1 + 0.05 * (torch.arange(40) % 8 < 4))
+    ground, sky = torch.zeros_like(target), torch.ones_like(target)
+
+    def loss(depth: torch.Tensor, sky: torch.Tensor) -> float:
+        return float(train._depth_loss(depth, drawn, target, weight, sky))
+
+    assert loss(target, ground) == 0
+    # Where the model sees sky, only the distance counts, not the slope.
+    assert loss(bumps, ground) > 2 * loss(bumps, sky) > 0

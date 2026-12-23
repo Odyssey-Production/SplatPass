@@ -185,7 +185,7 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
         relative = model["depth"].float().cpu()
         if not still:
             sightings = Tracks(kept.frame.cpu(), kept.point.cpu(), kept.xy.cpu())
-            return guide(on_cpu, points.cpu(), sightings, relative)
+            return guide(on_cpu, points.cpu(), sightings, relative, model["sky"].cpu())
         # From the units of the model to those of the points the splats start from.
         middle = len(on_cpu) // 2
         _, at_start = on_cpu.project(middle, start_points().cpu())
@@ -205,7 +205,7 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
         return still_points(on_cpu, middle, SCENE_RADIUS).cuda()
 
     def training() -> dict[str, Any]:
-        guided = None if model is None else held()
+        guided = None if model is None else (*held(), model["sky"].float().cpu())
         return vars(train(read_frames(shot), cameras, start_points(), guide=guided))
 
     data, key = step(4, "splats", "train", key, {"depth_model": options.depth_model}, training)

@@ -34,6 +34,11 @@ SURFACE_WEIGHT = 0.05
 SURFACE_START = 0.3
 DEPTH_WEIGHT = 0.1
 """How strongly splats follow the depth of the model, where it has its full weight."""
+SLOPE_WEIGHT = 0.5
+SLOPE_GAPS = (4, 16)
+"""Pixels apart at which the slope of the depth is compared with the one of the guide."""
+SLOPE_LIMIT = 0.1
+"""A step in depth larger than this, as a log ratio, is an edge: it does not pull harder."""
 
 
 def train(
@@ -41,7 +46,7 @@ def train(
     cameras: Cameras,
     points: Tensor,
     steps: int = STEPS,
-    guide: tuple[Tensor, Tensor] | None = None,
+    guide: tuple[Tensor, ...] | None = None,
 ) -> Splats:
     """Make the splats of a shot.
 
@@ -50,7 +55,8 @@ def train(
         cameras: From the solve, on the GPU.
         points: N x 3 points of the solve, where the first splats are put.
         steps: Training steps, one picture each.
-        guide: Depth and weight of every frame, from `splatpass.guide`, at any size.
+        guide: Depth and weight of every frame, from `splatpass.guide`, and the sky of the model if
+            there is one, at any size.
 
     Returns:
         The trained splats, on the device of the points.
@@ -104,7 +110,7 @@ def train(
             aligned = _surface_loss(image[..., 3:], rays * depth[..., None], alpha)
             loss = loss + SURFACE_WEIGHT * (aligned + flatness)
         if guide is not None and bool(guide[1][frame].any()):
-            loss = loss + DEPTH_WEIGHT * _depth_loss(depth, alpha, guide[0][frame], guide[1][frame])
+            loss = loss + _depth_loss(depth, alpha, *(part[frame] for part in guide))
         loss.backward()
         for optimizer in optimizers.values():
             optimizer.step()
@@ -198,14 +204,31 @@ def _surface_loss(normals: Tensor, points: Tensor, alpha: Tensor) -> Tensor:
     return ((weight - (normals[1:-1, 1:-1] * drawn).sum(-1)) * (weight > 0.5)).mean()
 
 
-def _depth_loss(depth: Tensor, alpha: Tensor, target: Tensor, weight: Tensor) -> Tensor:
+def _depth_loss(
+    depth: Tensor, alpha: Tensor, target: Tensor, weight: Tensor, sky: Tensor | None = None
+) -> Tensor:
     """Weighted relative error of the drawn depth, where something is drawn."""
     size = depth.shape
     target, weight = (
         interpolate(x[None, None].to(depth), size, mode="bilinear")[0, 0] for x in (target, weight)
     )
     error = (depth.clamp_min(1e-6) / target).log().abs()
-    return (weight * error * (alpha > 0.5)).mean()
+    loss = DEPTH_WEIGHT * (weight * error * (alpha > 0.5)).mean()
+    # The slope of the depth too: it holds the shape of small things, which a ratio barely sees.
+    left = (depth.clamp_min(1e-6) / target).log()
+    weight = weight * (alpha > 0.5)
+    if sky is not None:
+        # A flat sky has no slope to teach, and its distance slides when asked to keep one.
+        weight = weight * (
+            interpolate(sky[None, None].to(depth), size, mode="bilinear")[0, 0] < 0.5
+        )
+    for gap in SLOPE_GAPS:
+        across = (left[:, gap:] - left[:, :-gap]).abs().clamp_max(SLOPE_LIMIT)
+        down = (left[gap:] - left[:-gap]).abs().clamp_max(SLOPE_LIMIT)
+        across = across * torch.minimum(weight[:, gap:], weight[:, :-gap])
+        down = down * torch.minimum(weight[gap:], weight[:-gap])
+        loss = loss + SLOPE_WEIGHT * (across.mean() + down.mean())
+    return loss
 
 
 def _ssim(first: Tensor, second: Tensor) -> Tensor:

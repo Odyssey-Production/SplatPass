@@ -85,13 +85,18 @@ next, is not smoothed.
 ## Depth guide
 
 The relative depth of the model is fitted to the still tracks of each frame, with one scale and one
-shift, steadied over the frames. The training is then held to it with a weight per pixel. The doubt
-of a pixel is the track error over the parallax the cameras have on it, at the depth of the model:
-below 0.01 the weight is zero, above 0.05 it is full. A pixel with no still track near it has the
-full weight, as nothing else tells its depth.
+shift, steadied over the frames. One scale does not bring every part of the picture onto its tracks,
+so the depth is then corrected where they disagree with it: the log of the ratio is averaged over the
+tracks near a pixel in the picture and near it in depth, so that a track does not correct what is
+behind an edge, and over 9 frames, fewer when the camera is fast.
 
-The model is run, and downloaded, even when no pixel ends up guided: telling that needs the depth of
-the model where there is no track. Its sky value is not used by the training yet.
+The training is held to that depth with a weight per pixel. The doubt of a pixel is the track error
+over the parallax the cameras have on it: the weight grows from 0.2 at a doubt of 0.01 to 1 at 0.05,
+and is full where no still track is near. It is held to its slope too, the difference of the log
+depth of pixels 4 and 16 apart, which keeps the shape of small things.
+
+The sky value of the model keeps the correction and the slope off the sky: it has no track, and no
+slope to teach. The model is run, and downloaded, even when the parallax is good everywhere.
 
 The model does not choose the lens: on a shot where the solve doubts it, angles of view of 71 to 107
 degrees left the same difference between the model and the tracks, about 6 %.
