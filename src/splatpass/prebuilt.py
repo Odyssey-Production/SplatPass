@@ -3,6 +3,7 @@
 import ctypes
 import functools
 import hashlib
+import importlib.machinery
 import importlib.util
 import json
 import logging
@@ -105,10 +106,11 @@ def gsplat() -> bool:
     if library is None:
         return False
     try:
-        spec = importlib.util.spec_from_file_location("gsplat_cuda", library)
-        assert spec and spec.loader
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        # Named, so that the file is taken as an extension whatever its suffix means here.
+        loader = importlib.machinery.ExtensionFileLoader("gsplat_cuda", str(library))
+        spec = importlib.util.spec_from_file_location("gsplat_cuda", library, loader=loader)
+        module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+        loader.exec_module(module)
     except (ImportError, OSError) as error:
         log.warning("%s is not used: it does not load: %s", GSPLAT, error)
         return False
