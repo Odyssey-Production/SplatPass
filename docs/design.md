@@ -10,7 +10,8 @@ Fixed decisions:
 - The passes come from the splats. A depth model (`depth.py`, DA3MONO-LARGE) is to guide them where
   parallax cannot tell depth and to find the sky; it does not write any pass, and no run uses it
   yet. No other model, and none limited to non-commercial use.
-- Feature extraction, matching, camera solve, training and motion run on the GPU.
+- Feature extraction, matching, camera solve, training and motion run on the GPU. The optical flow of
+  the region step runs on the CPU (OpenCV DIS).
 - No client data in the repository: no footage, frame, path, or shot name. Tests make their own shots.
 
 ## Steps
@@ -26,6 +27,7 @@ does not fit in memory.
 | Camera | `solve.py` | tracks → one lens, one pose per frame, points |
 | Time | `timing.py` | cameras, tracks → frames skipped and repeated, logged |
 | Splats | `train.py` | frames, cameras, points → splats |
+| Region | `region.py` | frames, cameras, splats → own motion and moving region per frame |
 | Motion | `motion.py` | frames, cameras, splats → motion per frame and per splat |
 | Settle | `settle.py` | splats, motion → moving splats put back near the still scene around them |
 | Export | `export.py` | cameras, splats → EXR files and the USD camera |
@@ -73,6 +75,13 @@ chosen.
 
 Motion is an internal step, not an output: it only tells which splats to settle.
 
+The region step keeps for every frame, in the work folder, the own motion and the moving region; no
+later step reads them yet. The own motion is the dense optical flow (OpenCV DIS, full size) minus the
+flow that the camera gives to the depth of the splats. The region is where the median own motion of
+13 frames, measured over 3 frames, is above both 0.32 px a frame at 1080p and 3 times the median of
+the picture. That median serves the region only: the own motion that is kept, from one frame to the
+next, is not smoothed.
+
 ## Conventions
 
 - Camera axes: X right, Y down, Z forward. World axes: X right, Y away, Z up.
@@ -104,3 +113,7 @@ Motion is an internal step, not an output: it only tells which splats to settle.
   is missed. The noise follows `d`, the median shift in pixels per frame at 1080p that a 1 % error of
   depth would cause. The way to fix it is to raise the limits of `motion.py` with it: slow above
   `max(0.2, d)`, fast above `max(0.5, 2.5 d)`. No real shot has needed it so far.
+- The region: when most of the picture moves, its threshold rises and moving things are missed; thin,
+  slow dust is not in it; behind near things that hide and show the scene, the flow can be taken for
+  motion. Where the splats cover nothing the own motion is not measured, and the frame file says so.
+  Each frame keeps 5 bytes per pixel in the work folder: 2 GB for 200 frames of 1920 x 1080.

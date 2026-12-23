@@ -31,6 +31,7 @@ from splatpass.export import (
 from splatpass.features import find_tracks
 from splatpass.media import Shot, open_shot, read_frames
 from splatpass.motion import find_moving
+from splatpass.region import frame_file, write_regions
 from splatpass.scene import Cameras, Splats, Tracks
 from splatpass.settle import settle
 from splatpass.solve import solve
@@ -41,7 +42,7 @@ log = logging.getLogger("splatpass")
 
 BYTES_PER_PIXEL = 35
 """Size of the written passes, measured on a real shot: 72 MB for a frame of 1920 x 1080."""
-STEPS = 6
+STEPS = 7
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -151,16 +152,27 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     data, key = step(3, "splats", "train", key, {}, training)
     splats = Splats(**data)
 
+    # One file per frame, in the folder of the step: a shot does not fit in memory.
+    folder = work / f"region-{cache.key('region', key, {})[0]}"
+    frames = folder / "frames"
+    _forget_without_frames(folder / "region.pt", frames, count)
+
+    def regions() -> dict[str, Any]:
+        write_regions(read_frames(shot), cameras, splats, frames)
+        return {}
+
+    step(4, "region", "region", key, {}, regions)
+
     def motion() -> dict[str, Any]:
         return {"moving": find_moving(read_frames(shot), cameras, splats)}
 
-    data, key = step(4, "motion", "motion", key, {}, motion)
+    data, key = step(5, "motion", "motion", key, {}, motion)
     moving = data["moving"]
 
     def settling() -> dict[str, Any]:
         return vars(settle(read_frames(shot), cameras, splats, moving))
 
-    data, key = step(5, "settled", "settle", key, {}, settling)
+    data, key = step(6, "settled", "settle", key, {}, settling)
     splats = Splats(**data)
 
     log.info("step %d/%d: export", STEPS, STEPS)
@@ -231,6 +243,12 @@ def _measure(
         raise ValueError(message + " ".join(values)) from None
     check_measure(shot.width, shot.height, (x1, y1), (x2, y2), metres)
     return frame, (x1, y1), (x2, y2), metres
+
+
+def _forget_without_frames(result: Path, frames: Path, count: int) -> None:
+    """Remove the result of the region step when a file of a frame is gone, so that it is redone."""
+    if not all(frame_file(frames, number).is_file() for number in range(count)):
+        result.unlink(missing_ok=True)
 
 
 def _tell_time_faults(steps: list[int], numbers: list[int]) -> None:
