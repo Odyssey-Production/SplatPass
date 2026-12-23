@@ -47,7 +47,7 @@ def fetch_weights() -> Path:
         OSError: The download failed, or what came is not the expected file.
     """
     path = weights_file()
-    if path.is_file() and path.stat().st_size == SIZE:
+    if is_expected(path):
         return path
     log.info("downloading the depth model, %.1f GB, once: %s", SIZE / 1e9, URL)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,6 +71,14 @@ def fetch_weights() -> Path:
         raise OSError(f"the depth model from {URL} is not the expected file; run again")
     part.replace(path)
     return path
+
+
+def is_expected(path: Path) -> bool:
+    """Whether the file is there and holds the published weights."""
+    if not path.is_file() or path.stat().st_size != SIZE:
+        return False
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest() == SHA256
 
 
 def read_safetensors(path: Path) -> dict[str, Tensor]:
@@ -119,7 +127,8 @@ def estimate(frames: Iterable[np.ndarray], net: DepthNet) -> dict[str, Tensor]:
 
     Returns:
         "depth", frames x h x w half floats, relative, larger when farther, at the size the model
-        reads; "sky", booleans of the same size.
+        reads; "sky", half floats of the same size, sky where `SKY` or more. In the sky the depth
+        tells nothing: it is the farthest of the rest, as the authors set it.
     """
     device = next(net.parameters()).device
     mean = torch.tensor([0.485, 0.456, 0.406], device=device)[:, None, None]
@@ -131,6 +140,16 @@ def estimate(frames: Iterable[np.ndarray], net: DepthNet) -> dict[str, Tensor]:
         picture = torch.from_numpy(small).to(device).permute(2, 0, 1)
         with torch.autocast(device.type, torch.float16, enabled=device.type == "cuda"):
             depth, sky = net(((picture - mean) / deviation)[None])
-        depths.append(depth[0].float().half().cpu())
-        skies.append((sky[0] >= SKY).cpu())
+        depth, sky = depth[0].float(), sky[0].float()
+        depths.append(_farthest_in_sky(depth, sky).half().cpu())
+        skies.append(sky.half().cpu())
     return {"depth": torch.stack(depths), "sky": torch.stack(skies)}
+
+
+def _farthest_in_sky(depth: Tensor, sky: Tensor) -> Tensor:
+    """Give the sky the 99th percentile of the depth outside it."""
+    outside = depth[sky < SKY]
+    if outside.numel() <= 10 or depth.numel() - outside.numel() <= 10:
+        return depth
+    far = outside.sort().values[int(0.99 * (outside.numel() - 1))]
+    return torch.where(sky < SKY, depth, far)

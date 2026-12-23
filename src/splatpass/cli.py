@@ -20,7 +20,7 @@ import torch
 
 from splatpass import cache
 from splatpass.check import requirements
-from splatpass.depth import SIZE, weights_file
+from splatpass.depth import SIZE, is_expected, weights_file
 from splatpass.export import (
     check_measure,
     export,
@@ -186,7 +186,7 @@ def _check() -> int:
         else:
             log.error("missing  %s: %s", name, problem)
             missing += 1
-    if weights_file().is_file():
+    if is_expected(weights_file()):
         log.info("ok       depth model: %s", weights_file())
     else:
         log.info("later    depth model: %.1f GB, downloaded at first use", SIZE / 1e9)

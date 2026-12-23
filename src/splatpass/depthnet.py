@@ -42,7 +42,9 @@ class DepthNet(nn.Module):
         """
         rows, columns = pictures.shape[-2] // PATCH, pictures.shape[-1] // PATCH
         tokens = self.backbone["pretrained"](pictures)
-        return self.head(tokens, rows, columns)
+        # As the authors do: only the transformer runs in half precision.
+        with torch.autocast(pictures.device.type, enabled=False):
+            return self.head([part.float() for part in tokens], rows, columns)
 
 
 class _Transformer(nn.Module):

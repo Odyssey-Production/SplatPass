@@ -48,6 +48,14 @@ def test_the_weights_are_fetched_once(source, monkeypatch) -> None:
     assert depth.fetch_weights() == path
 
 
+def test_a_file_of_the_right_size_is_checked_too(source) -> None:
+    path = depth.weights_file()
+    path.parent.mkdir(parents=True)
+    path.write_bytes(bytes(len(source)))
+    assert not depth.is_expected(path)
+    assert depth.fetch_weights().read_bytes() == source
+
+
 def test_another_file_is_refused(source, monkeypatch) -> None:
     monkeypatch.setattr(depth, "SHA256", "0" * 64)
     with pytest.raises(OSError, match="not the expected file"):
@@ -74,5 +82,14 @@ def test_every_frame_gets_depth_and_sky() -> None:
     dark = np.zeros((1080, 1920, 3), np.uint16)
     out = depth.estimate([dark, dark + 65535], Net())
     assert out["depth"].shape == out["sky"].shape == (2, 280, 504)
-    assert not out["sky"][0].any() and out["sky"][1].all()
+    assert not (out["sky"][0] >= depth.SKY).any() and (out["sky"][1] >= depth.SKY).all()
     assert depth.model_size(1080, 1920) == (280, 504)
+
+
+def test_the_sky_gets_the_farthest_depth_of_the_rest() -> None:
+    values = torch.arange(200.0).reshape(10, 20)
+    sky = torch.zeros(10, 20)
+    sky[:2] = 1.0
+    out = depth._farthest_in_sky(values, sky)
+    assert torch.equal(out[2:], values[2:])
+    assert (out[:2] == out[0, 0]).all() and 196 <= out[0, 0] <= 199
