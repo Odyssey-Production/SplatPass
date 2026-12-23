@@ -29,8 +29,11 @@ def replace(part: Path, path: Path) -> None:
     moment, a viewer for longer.
 
     Raises:
-        PermissionError: The file stayed held.
+        IsADirectoryError: A folder has the name of the file.
+        PermissionError: The file stayed held, or is read-only.
     """
+    if path.is_dir():
+        raise IsADirectoryError(f"cannot write {path}: it is a folder; move it and run again")
     for _ in range(TRIES - 1):
         try:
             part.replace(path)
@@ -40,8 +43,8 @@ def replace(part: Path, path: Path) -> None:
     try:
         part.replace(path)
     except PermissionError as error:
-        message = f"cannot replace {path}: another program has it open; close it and run again"
-        raise PermissionError(message) from error
+        message = f"cannot replace {path}: another program has it open, or it is read-only"
+        raise PermissionError(f"{message}; then run again") from error
 
 
 def sources(module: str) -> list[Path]:
