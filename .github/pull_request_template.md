@@ -2,6 +2,11 @@
 
 <!-- One or two plain sentences: what this changes for the user of the tool. One topic per PR. -->
 
+## Pictures
+
+<!-- Only for a change that can be seen: before/after with labels, from the synthetic shot, each with
+one plain sentence, and the case that still fails. See CONTRIBUTING.md. -->
+
 ## How it was tested
 
 <!-- Commands and their real results. Say which GPU tests ran, and what was not tested. -->
