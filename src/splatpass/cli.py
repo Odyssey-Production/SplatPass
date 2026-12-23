@@ -229,7 +229,8 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     moving = data["moving"]
 
     def settling() -> dict[str, Any]:
-        return vars(settle(read_frames(shot), cameras, splats, moving))
+        guided = model is not None
+        return vars(settle(read_frames(shot), cameras, splats, moving, guided=guided))
 
     data, key = step(7, "settled", "settle", key, {}, settling)
     splats = Splats(**data)
