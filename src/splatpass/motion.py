@@ -14,10 +14,8 @@ import torch
 from torch import Tensor
 from torch.nn.functional import avg_pool2d, conv2d, grid_sample, interpolate, max_pool2d, pad
 
-from splatpass.popsift import cache_folder
 from splatpass.render import draw
 from splatpass.scene import Cameras, Splats
-from splatpass.toolchain import compile_gsplat
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +57,6 @@ def find_moving(frames: Iterable[np.ndarray], cameras: Cameras, splats: Splats) 
     Raises:
         ValueError: There is not one frame per camera.
     """
-    compile_gsplat(cache_folder())
     speeds = _speeds(frames, cameras, splats)
     moving = speeds > MIN_MOTION_PX
     moving |= _slow_beside_fast(cameras, splats, speeds)

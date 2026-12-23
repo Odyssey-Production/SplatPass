@@ -81,12 +81,3 @@ def test_what_slides_on_a_still_scene_is_marked() -> None:
 def test_little_is_marked_when_nothing_moves() -> None:
     _, wrong = _find(still=True)
     assert wrong < 0.05
-
-
-def test_gsplat_is_compiled_even_when_the_training_was_skipped(monkeypatch) -> None:
-    called = []
-    monkeypatch.setattr(motion, "compile_gsplat", called.append)
-    monkeypatch.setattr(motion, "_speeds", lambda *_: torch.zeros(1))
-    monkeypatch.setattr(motion, "_slow_beside_fast", lambda *_: torch.zeros(1, dtype=torch.bool))
-    motion.find_moving([], None, torch.zeros(1))
-    assert called

@@ -37,3 +37,21 @@ def test_a_splat_is_drawn_where_the_camera_projects_it() -> None:
     assert abs(column + 0.5 - float(pixel[0, 0])) <= 0.5
     assert abs(row + 0.5 - float(pixel[0, 1])) <= 0.5
     assert float(depth[row, column]) == pytest.approx(float(expected[0]), rel=1e-4)
+
+
+def test_the_first_drawing_of_a_process_prepares_gsplat(monkeypatch) -> None:
+    called = []
+
+    def fake(**_):
+        return torch.zeros(1, 4, 4, 4), torch.zeros(1, 4, 4, 1), {}
+
+    monkeypatch.setattr(render, "compile_gsplat", called.append)
+    monkeypatch.setattr(render, "rasterization", fake)
+    render._prepare.cache_clear()
+    one = torch.ones(1, 3)
+    splats = Splats(one, torch.ones(1, 4), one, one[:, 0], one)
+    cameras = Cameras(4, 4, 4.0, torch.eye(3)[None], torch.zeros(1, 3))
+    render.draw(splats, cameras, 0)
+    render.draw(splats, cameras, 0)
+    assert len(called) == 1
+    render._prepare.cache_clear()

@@ -43,7 +43,6 @@ def exact(monkeypatch):
         return image, _truth(shot, frame) * alpha, alpha, {}
 
     monkeypatch.setattr(export, "draw", draw)
-    monkeypatch.setattr(export, "compile_gsplat", lambda folder: None)
     cameras = Cameras(*SIZE, shot.focal, shot.rotation, shot.center)
     one = torch.ones(1, 3)
     splats = Splats(one, torch.ones(1, 4), one, torch.ones(1), one)
