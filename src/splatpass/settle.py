@@ -74,6 +74,8 @@ def settle(
                 "settle: %d splats have nothing known behind them and stay where they are",
                 int((~backed).sum()),
             )
+            if not backed.any():
+                return splats
             left = torch.zeros_like(moving)
             left[moving] = ~backed
             still = _take(splats, ~moving | left)
@@ -204,20 +206,23 @@ def _backed(cameras: Cameras, splats: Splats, anchor: _Anchor, moving: Tensor) -
     """Which of the placed splats have known scenery behind them.
 
     The place a splat was given is looked at from other frames: it is known when at least one sees
-    it outside the moving area.
+    it outside the moving area, with nothing drawn well in front of it.
     """
     flags = moving.to(splats.means)[:, None]
     means = splats.means[moving]
     place = anchor.center + (means - anchor.center) * _ratio(means, anchor, anchor.depth)
     backed = torch.zeros(len(means), dtype=torch.bool, device=means.device)
     for frame in range(0, len(cameras), max(1, len(cameras) // 32)):
-        share = draw(splats, cameras, frame, flags)[0][..., 0]
+        image, drawn = draw(splats, cameras, frame, flags)[:2]
+        share = image[..., 0]
         pixel, depth = cameras.project(frame, place.to(cameras.center))
         column, row = pixel.floor().long().unbind(1)
         seen = (depth > 0) & (column >= 0) & (column < cameras.width)
         seen &= (row >= 0) & (row < cameras.height)
         row, column = row.clamp(0, cameras.height - 1), column.clamp(0, cameras.width - 1)
-        backed |= anchor.placed & seen & (share[row, column] <= 0.1)
+        # A nearer still thing in the way hides the place: its scenery is not seen there.
+        clear = drawn[row, column] >= depth * (1 - 2 * BAND)
+        backed |= anchor.placed & seen & clear & (share[row, column] <= 0.1)
     return backed
 
 
