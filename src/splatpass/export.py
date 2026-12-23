@@ -23,6 +23,7 @@ import torch
 from torch import Tensor
 from torch.nn.functional import grid_sample, normalize
 
+from splatpass.cache import replace
 from splatpass.media import Shot
 from splatpass.popsift import cache_folder
 from splatpass.render import FAR, NEAR, draw, facing_axes
@@ -115,6 +116,7 @@ def export(
         "splatpassOrigin": np.array(scale.origin, np.float32),
     }
     folder.mkdir(parents=True, exist_ok=True)
+    _remove_parts(folder, name)
     writers = max(1, min(WRITERS, (os.cpu_count() or 1) // 2))
     waiting: deque[Future[None]] = deque()
     with ThreadPoolExecutor(writers) as pool:
@@ -149,12 +151,20 @@ def export(
     return scale
 
 
+def _remove_parts(folder: Path, name: str) -> None:
+    """Remove the unfinished files that a run that was cut has left."""
+    ours = re.compile(rf"{re.escape(name)}(\.\d+)?\.part")
+    for path in folder.iterdir():
+        if ours.fullmatch(path.name):
+            path.unlink()
+
+
 def _write(path: Path, header: dict, channels: dict) -> None:
     # Under another name first: a stopped run never leaves half a file.
     part = path.with_suffix(".part")
     with OpenEXR.File(header, channels) as file:
         file.write(str(part))
-    part.replace(path)
+    replace(part, path)
 
 
 def check_measure(
@@ -278,7 +288,7 @@ def write_camera(
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_suffix(".part")
     part.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    part.replace(path)
+    replace(part, path)
 
 
 def _on(cameras: Cameras, device: torch.device) -> Cameras:

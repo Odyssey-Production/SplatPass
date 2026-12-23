@@ -186,7 +186,7 @@ def test_a_file_that_cannot_be_written_stops_the_export(exact, tmp_path) -> None
     # A folder where a file must go.
     (tmp_path / "shot.0003.exr").mkdir()
     (tmp_path / "shot.0003.exr" / "kept").touch()
-    with pytest.raises(OSError):
+    with pytest.raises(IsADirectoryError, match=r"0003\.exr: it is a folder"):
         export.export(cameras, splats, tmp_path, "shot", range(8))
 
 
