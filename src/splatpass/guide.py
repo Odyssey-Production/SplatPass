@@ -143,7 +143,9 @@ def still_depth(relative: Tensor, tracks: Tracks, width: int, height: int) -> Te
 
     Args:
         relative: Frames x h x w relative depth, as the model gives it.
-        tracks: All the tracks of the shot, in pixels of a picture of `width` x `height`.
+        tracks: All the tracks of the shot, in pixels of the picture.
+        width: Width of the picture.
+        height: Height of the picture.
 
     Raises:
         ValueError: No point is followed long enough to tell what stays still.
