@@ -12,6 +12,9 @@ from splatpass import prebuilt
 from splatpass.popsift import cache_folder
 from splatpass.toolchain import build_environment
 
+# Oldest drivers for CUDA 12, from NVIDIA's release notes.
+MIN_DRIVER = (528, 33) if os.name == "nt" else (525, 60)
+
 
 def requirements() -> list[tuple[str, str | None]]:
     """Each requirement with what to do when it is missing, or None when it is there."""
@@ -21,6 +24,8 @@ def requirements() -> list[tuple[str, str | None]]:
     # Nothing is compiled when both libraries are shipped and load.
     shipped = gpu and prebuilt.popsift() is not None and prebuilt.gsplat()
     programs = [("ffmpeg", "FFmpeg"), ("ffprobe", "FFprobe")]
+    if (problem := _driver()) != "":
+        found.append(("NVIDIA driver", problem))
     for program, name in programs + ([] if shipped else [("git", "Git")]):
         there = shutil.which(program)
         found.append((name, None if there else f"install it and put {program} on the path"))
@@ -30,6 +35,22 @@ def requirements() -> list[tuple[str, str | None]]:
         found += _build_tools()
     found.append(("cache folder", _writable(cache_folder())))
     return found
+
+
+def _driver() -> str | None:
+    """What is wrong with the driver, None when it is new enough, "" when it cannot be read."""
+    query = ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"]
+    try:
+        answer = subprocess.run(query, capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    version = re.match(r"\s*(\d+)\.(\d+)", answer)
+    if not version:
+        return ""
+    if (int(version[1]), int(version[2])) >= MIN_DRIVER:
+        return None
+    wanted = "{}.{}".format(*MIN_DRIVER)
+    return f"version {version[1]}.{version[2]} is too old: install {wanted} or newer"
 
 
 def _build_tools() -> list[tuple[str, str | None]]:

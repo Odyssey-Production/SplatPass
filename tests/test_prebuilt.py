@@ -55,7 +55,13 @@ def test_nothing_to_compile_asks_for_no_compiler(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(prebuilt, "gsplat", lambda: True)
     monkeypatch.setenv("SPLATPASS_CACHE", str(tmp_path))
     names = [name for name, _ in check.requirements()]
-    assert names == ["NVIDIA GPU", "FFmpeg", "FFprobe", "compiled libraries", "cache folder"]
+    assert [n for n in names if n != "NVIDIA driver"] == [
+        "NVIDIA GPU",
+        "FFmpeg",
+        "FFprobe",
+        "compiled libraries",
+        "cache folder",
+    ]
 
 
 @pytest.mark.gpu
