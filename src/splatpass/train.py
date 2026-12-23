@@ -1,4 +1,6 @@
-"""Train Gaussian splats on the frames of the shot, with the solved cameras. No depth model.
+"""Train Gaussian splats on the frames of the shot, with the solved cameras.
+
+Where the shot cannot tell the depth, the training can be held to the one of `splatpass.guide`.
 
 Two constraints keep the splats usable for the passes, not only for the picture: no splat is a
 needle, and after a while they are flattened and turned along the surface that they draw.
@@ -12,7 +14,7 @@ import numpy as np
 import torch
 from gsplat import MCMCStrategy
 from torch import Tensor
-from torch.nn.functional import conv2d, normalize
+from torch.nn.functional import conv2d, interpolate, normalize
 
 from splatpass.popsift import cache_folder
 from splatpass.render import draw, facing_axes
@@ -30,10 +32,16 @@ MAX_AXIS_RATIO = 3.0
 SURFACE_WEIGHT = 0.05
 """How strongly splats follow the surface, from `SURFACE_START` of the training on."""
 SURFACE_START = 0.3
+DEPTH_WEIGHT = 0.1
+"""How strongly splats follow the depth of the model, where it has its full weight."""
 
 
 def train(
-    frames: Iterable[np.ndarray], cameras: Cameras, points: Tensor, steps: int = STEPS
+    frames: Iterable[np.ndarray],
+    cameras: Cameras,
+    points: Tensor,
+    steps: int = STEPS,
+    guide: tuple[Tensor, Tensor] | None = None,
 ) -> Splats:
     """Make the splats of a shot.
 
@@ -42,6 +50,7 @@ def train(
         cameras: From the solve, on the GPU.
         points: N x 3 points of the solve, where the first splats are put.
         steps: Training steps, one picture each.
+        guide: Depth and weight of every frame, from `splatpass.guide`, at any size.
 
     Returns:
         The trained splats, on the device of the points.
@@ -58,7 +67,8 @@ def train(
     cap = min(MAX_SPLATS, int(SPLATS_PER_PIXEL * cameras.width * cameras.height))
     params = _initial_splats(images, cameras, points, cap // 20)
     centers = cameras.center.to(points)
-    extent = float((centers - centers.mean(0)).norm(dim=1).max())
+    # A camera that stays in place has no extent: the unit of the world is used.
+    extent = float((centers - centers.mean(0)).norm(dim=1).max()) or 1.0
     rates = dict(means=1.6e-4 * extent, scales=5e-3, quats=1e-3, opacities=3e-2, colors=5e-3)
     optimizers = {
         name: torch.optim.Adam([params[name]], lr=rate, eps=1e-15) for name, rate in rates.items()
@@ -93,6 +103,8 @@ def train(
             flatness = 10 * splats.scales.amin(dim=1).mean()
             aligned = _surface_loss(image[..., 3:], rays * depth[..., None], alpha)
             loss = loss + SURFACE_WEIGHT * (aligned + flatness)
+        if guide is not None and bool(guide[1][frame].any()):
+            loss = loss + DEPTH_WEIGHT * _depth_loss(depth, alpha, guide[0][frame], guide[1][frame])
         loss.backward()
         for optimizer in optimizers.values():
             optimizer.step()
@@ -184,6 +196,16 @@ def _surface_loss(normals: Tensor, points: Tensor, alpha: Tensor) -> Tensor:
     drawn = normalize(torch.linalg.cross(down, across), dim=-1)
     weight = alpha[1:-1, 1:-1].detach()
     return ((weight - (normals[1:-1, 1:-1] * drawn).sum(-1)) * (weight > 0.5)).mean()
+
+
+def _depth_loss(depth: Tensor, alpha: Tensor, target: Tensor, weight: Tensor) -> Tensor:
+    """Weighted relative error of the drawn depth, where something is drawn."""
+    size = depth.shape
+    target, weight = (
+        interpolate(x[None, None].to(depth), size, mode="bilinear")[0, 0] for x in (target, weight)
+    )
+    error = (depth.clamp_min(1e-6) / target).log().abs()
+    return (weight * error * (alpha > 0.5)).mean()
 
 
 def _ssim(first: Tensor, second: Tensor) -> Tensor:
