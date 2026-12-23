@@ -22,6 +22,7 @@ does not fit in memory.
 | Read | `media.py` | video or image folder → frames, size, rate |
 | Features | `features.py` | frames → tracks (frame, point, pixel) |
 | Camera | `solve.py` | tracks → one lens, one pose per frame, points |
+| Time | `timing.py` | cameras, tracks → frames skipped and repeated, logged |
 | Splats | `train.py` | frames, cameras, points → splats |
 | Motion | `motion.py` | frames, cameras, splats → motion per frame and per splat |
 | Settle | `settle.py` | splats, motion → moving splats put back near the still scene around them |
