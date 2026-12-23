@@ -25,7 +25,7 @@ An AI-generated shot and its passes. `Depth` is shown with near in white. Motion
 | 3D camera | the solved camera, animated, in a USD file, in the axes and units of `WorldP` |
 
 There is no depth model and no segmentation model: everything comes from splats trained on the shot.
-Scale and axes are relative, not metres.
+Scale and axes are relative; a distance measured in one frame gives them in metres (`--measure`).
 
 ## Requirements
 
