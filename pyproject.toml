@@ -5,7 +5,7 @@ description = "Turn one continuous video shot into 32-bit compositing passes wit
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.11,<3.14"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "cmake>=3.24",
     "gsplat==1.5.3",
@@ -13,6 +13,7 @@ dependencies = [
     "numpy>=2.0",
     "opencv-python-headless>=4.10",
     "openexr>=3.3",
+    # gsplat imports it without declaring it.
     "packaging>=24.0",
     "scipy>=1.14",
     # gsplat builds its kernels through torch.utils.cpp_extension, which needs pkg_resources.
@@ -54,7 +55,7 @@ convention = "google"
 "tests/*" = ["D"]
 
 [tool.mypy]
-files = ["src"]
+files = ["src", "packaging"]
 ignore_missing_imports = true
 disallow_untyped_defs = true
 

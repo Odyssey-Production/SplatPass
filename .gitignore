@@ -9,6 +9,11 @@ prebuilt/
 
 # Media never belongs in the repository.
 *.exr
+*.jpeg
+*.jpg
+*.png
+*.tif
+*.tiff
 *.mov
 *.mp4
 *.mxf
