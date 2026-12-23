@@ -7,9 +7,9 @@ without tuning for the shot.
 
 Fixed decisions:
 
-- The passes come from the splats. A depth model (`depth.py`, DA3MONO-LARGE) is to guide them where
-  parallax cannot tell depth and to find the sky; it does not write any pass, and no run uses it
-  yet. No other model, and none limited to non-commercial use.
+- The passes come from the splats. A depth model (`depth.py`, DA3MONO-LARGE) guides their training
+  where parallax cannot tell depth (`guide.py`); it does not write any pass. No other model, and
+  none limited to non-commercial use.
 - Feature extraction, matching, camera solve, training and motion run on the GPU. The optical flow of
   the region step runs on the CPU (OpenCV DIS).
 - No client data in the repository: no footage, frame, path, or shot name. Tests make their own shots.
@@ -75,12 +75,35 @@ chosen.
 
 Motion is an internal step, not an output: it only tells which splats to settle.
 
+A training that the depth model guided is not settled, and its motion is not computed: it already
+puts what moves near where the model sees it. Settling it changed almost nothing on real shots.
+Without the depth model, the moving splats are settled.
+
 The region step keeps for every frame, in the work folder, the own motion and the moving region; no
 later step reads them yet. The own motion is the dense optical flow (OpenCV DIS, full size) minus the
 flow that the camera gives to the depth of the splats. The region is where the median own motion of
 13 frames, measured over 3 frames, is above both 0.32 px a frame at 1080p and 3 times the median of
 the picture. That median serves the region only: the own motion that is kept, from one frame to the
 next, is not smoothed.
+
+## Depth guide
+
+The relative depth of the model is fitted to the still tracks of each frame, with one scale and one
+shift, steadied over the frames. One scale does not bring every part of the picture onto its tracks,
+so the depth is then corrected where they disagree with it: the log of the ratio is averaged over the
+tracks near a pixel in the picture and near it in depth, so that a track does not correct what is
+behind an edge, and over 9 frames, fewer when the camera is fast.
+
+The training is held to that depth with a weight per pixel. The doubt of a pixel is the track error
+over the parallax the cameras have on it: the weight grows from 0.2 at a doubt of 0.01 to 1 at 0.05,
+and is full where no still track is near, softened outward from there. It is held to its slope too, the difference of the log
+depth of pixels 4 and 16 apart at 1080p, which keeps the shape of small things.
+
+The sky value of the model keeps the correction and the slope off the sky: it has no track, and no
+slope to teach. The model is run, and downloaded, even when the parallax is good everywhere.
+
+The model does not choose the lens: on a shot where the solve doubts it, angles of view of 71 to 107
+degrees left the same difference between the model and the tracks, about 6 %.
 
 ## Conventions
 
@@ -91,7 +114,10 @@ next, is not smoothed.
 
 ## Behaviour to guarantee
 
-- A camera that does not travel is refused, with the measured parallax in the message.
+- A camera that does not travel cannot be solved. One that turns on the spot is refused. One that
+  stays in place is taken as one still pose, with a lens of 60
+  degrees across unless `--fov` gives it, and the depth of the model alone. With `--no-depth-model`
+  it is refused, with the measured parallax in the message.
 - The range of focal lengths that explain the shot is logged, found by solving again with the lens held
   on each side. A wide range is warned about, not refused: the best lens is used.
 - `Normal` is checked against the exact normal of the synthetic relief, by its median angle error.

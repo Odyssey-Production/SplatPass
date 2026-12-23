@@ -11,7 +11,8 @@ An AI-generated shot and its passes. `Depth` is shown with near in white. Motion
 > **Status: in development.** The command line works from a clone of the repository, on Windows with
 > an NVIDIA card. There is no ready-made package yet. The design is in [docs/design.md](docs/design.md).
 
-**Input:** one shot. The camera is unknown, but it must travel: a camera that only turns shows no depth.
+**Input:** one shot. The camera is unknown. Where it travels, the shot itself shows the depth; where it
+stays in place, the depth comes from a depth model alone. A camera that only turns is refused.
 
 **Output:** one multilayer 32-bit EXR per frame, seen from the camera of the shot, and the camera itself.
 
@@ -26,7 +27,7 @@ An AI-generated shot and its passes. `Depth` is shown with near in white. Motion
 
 The passes come from splats trained on the shot. Where the camera moves too little for them to tell
 depth, and for the sky, a depth model (DA3MONO-LARGE, Apache 2.0, 1.3 GB, downloaded at first use)
-is there to guide them; the training does not use it yet.
+guides them. `--no-depth-model` turns it off.
 Scale and axes are relative; a distance measured in one frame gives them in metres (`--measure`).
 
 ## Requirements
