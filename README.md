@@ -48,8 +48,12 @@ uv run splatpass run <shot> <output folder>
 
 `uv run splatpass check` names everything the machine misses.
 
-`<shot>` is a video or a folder of pictures. `uv run splatpass run --help` lists the options. Each
+`<shot>` is a video or a folder of pictures (PNG, JPEG, TIFF or EXR). `uv run splatpass run --help` lists the options. Each
 step keeps its result in `<output folder>/work`, so that a run that stopped goes on from there.
+
+EXR pictures are taken as linear light: they get the sRGB curve, with the same exposure for every
+frame, and values over 1 are clipped. No gamut is converted: ACEScg and other colour spaces are
+taken as they are.
 
 ## Contributing
 

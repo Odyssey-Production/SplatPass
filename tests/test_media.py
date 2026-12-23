@@ -3,9 +3,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import OpenEXR
 import pytest
 
 from splatpass.media import open_shot, read_frames
+from synthetic import make_shot
 
 # RGB, 16 bit, one colour per column of the test videos.
 COLORS = np.array([[50000, 8000, 8000], [8000, 50000, 8000], [8000, 8000, 50000]], np.uint16)
@@ -110,3 +112,75 @@ def test_rotation_of_the_file_is_applied(tmp_path: Path) -> None:
     # A rotation of 90 degrees is counter-clockwise: the left side goes to the bottom.
     assert frame[72, 24, 0] > 50000
     assert frame[24, 24, 0] < 15000
+
+
+def _write_exr(path: Path, channels: dict, **header) -> None:
+    base = {"compression": OpenEXR.ZIP_COMPRESSION, "type": OpenEXR.scanlineimage}
+    with OpenEXR.File({**base, **header}, channels) as file:
+        file.write(str(path))
+
+
+def _linear(rgb: np.ndarray) -> np.ndarray:
+    value = rgb.astype(np.float64) / 65535
+    linear = np.where(value <= 0.04045, value / 12.92, ((value + 0.055) / 1.055) ** 2.4)
+    return linear.astype(np.float32)
+
+
+def _rgb(picture: np.ndarray, layer: str = "") -> dict:
+    return {f"{layer}{name}": picture[..., i].copy() for i, name in enumerate("RGB")}
+
+
+def test_linear_exr_gives_the_same_frames_as_png(tmp_path: Path) -> None:
+    shot = make_shot(width=64, height=48, frames=3)
+    pictures, linear = tmp_path / "png", tmp_path / "exr é"
+    pictures.mkdir()
+    linear.mkdir()
+    for number, image in enumerate(shot.images, 1001):
+        rgb = (image * 65535).round().numpy().astype(np.uint16)
+        _write_image(pictures / f"a.{number}.png", rgb)
+        _write_exr(linear / f"a.{number}.exr", _rgb(_linear(rgb)))
+    wanted = read_frames(open_shot(pictures))
+    for one, other in zip(wanted, read_frames(open_shot(linear)), strict=True):
+        assert np.abs(one.astype(int) - other.astype(int)).max() <= 2
+
+
+@pytest.mark.parametrize("corner", [(2, 1), (-2, -1)])
+def test_the_data_window_is_put_back_in_the_picture(tmp_path: Path, corner) -> None:
+    x, y = corner
+    data = np.ones((3, 4, 3), np.float16)
+    windows = {
+        "displayWindow": (np.array([0, 0], np.int32), np.array([7, 5], np.int32)),
+        "dataWindow": (np.array([x, y], np.int32), np.array([x + 3, y + 2], np.int32)),
+    }
+    _write_exr(tmp_path / "a.exr", _rgb(data), **windows)
+    shot = open_shot(tmp_path)
+    assert (shot.width, shot.height) == (8, 6)
+    frame = next(read_frames(shot))[..., 0]
+    wanted = np.zeros((6, 8), np.uint16)
+    wanted[max(y, 0) : y + 3, max(x, 0) : x + 4] = 65535
+    assert np.array_equal(frame, wanted)
+
+
+def test_colours_in_a_layer_and_odd_values(tmp_path: Path) -> None:
+    picture = np.zeros((2, 3, 3), np.float32)
+    picture[0, 0] = np.nan, np.inf, -np.inf
+    picture[0, 1] = 5.0, -1.0, 1.0
+    depth = {"Z": np.zeros((2, 3), np.float32)}
+    _write_exr(tmp_path / "a.exr", {**_rgb(picture, "beauty."), **depth})
+    frame = next(read_frames(open_shot(tmp_path)))
+    assert frame[0, 0].tolist() == [0, 65535, 0]
+    assert frame[0, 1].tolist() == [65535, 0, 65535]
+
+
+def test_exr_without_one_clear_picture_is_refused(tmp_path: Path) -> None:
+    picture = np.zeros((2, 3, 3), np.float32)
+    path = tmp_path / "a.exr"
+    _write_exr(path, {**_rgb(picture, "diffuse."), **_rgb(picture, "specular.")})
+    with pytest.raises(ValueError, match="diffuse, specular"):
+        open_shot(tmp_path)
+    _write_exr(path, _rgb(picture), splatpassScale=1.0)
+    with pytest.raises(ValueError, match="passes written by SplatPass"):
+        open_shot(tmp_path)
+    path.write_bytes(b"not a picture")
+    with pytest.raises(ValueError, match="EXR"):
+        open_shot(tmp_path)

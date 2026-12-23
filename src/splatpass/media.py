@@ -11,8 +11,9 @@ from typing import Any
 
 import cv2
 import numpy as np
+import OpenEXR
 
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr"}
 FOLDER_FPS = 24.0
 """Rate of an image folder when none is given: folders do not store one."""
 
@@ -40,7 +41,7 @@ def open_shot(path: Path, fps: float | None = None) -> Shot:
     """Read the size and the rate of a shot.
 
     Args:
-        path: Video file, or folder of PNG, JPEG or TIFF images.
+        path: Video file, or folder of PNG, JPEG, TIFF or EXR images.
         fps: Frames per second to use instead of the rate of the file.
 
     Returns:
@@ -55,7 +56,7 @@ def open_shot(path: Path, fps: float | None = None) -> Shot:
     if path.is_dir():
         images = Shot(path, 0, 0, 0, None).images
         if not images:
-            raise ValueError(f"no PNG, JPEG or TIFF image in {path}")
+            raise ValueError(f"no PNG, JPEG, TIFF or EXR image in {path}")
         height, width = _read_image(images[0]).shape[:2]
         return Shot(path, width, height, fps or FOLDER_FPS, None)
     if not path.is_file():
@@ -79,7 +80,8 @@ def read_frames(shot: Shot) -> Iterator[np.ndarray]:
         shot: A shot from `open_shot`.
 
     Yields:
-        Height x width x 3 array of 16 bit RGB, in the display encoding of the file.
+        Height x width x 3 array of 16 bit RGB, in the display encoding of the file. EXR pictures
+        are taken as linear and given the sRGB curve; values over 1 are clipped.
 
     Raises:
         ValueError: An image cannot be read or has another size, or the video is cut short.
@@ -130,6 +132,8 @@ def _natural_key(path: Path) -> list[tuple[int, str]]:
 
 
 def _read_image(path: Path) -> np.ndarray:
+    if path.suffix.lower() == ".exr":
+        return _display(_read_exr(path))
     # cv2.imread fails on non-ASCII paths on Windows, so the bytes are read by NumPy.
     data = np.fromfile(path, np.uint8)
     flags = cv2.IMREAD_COLOR | cv2.IMREAD_ANYDEPTH
@@ -138,3 +142,48 @@ def _read_image(path: Path) -> np.ndarray:
         raise ValueError(f"cannot read {path} as an 8 or 16 bit image")
     image = image[..., ::-1]
     return image.astype(np.uint16) * 257 if image.dtype == np.uint8 else image.copy()
+
+
+def _read_exr(path: Path) -> np.ndarray:
+    """The RGB of an EXR picture as stored, in its display window."""
+    try:
+        with OpenEXR.File(str(path), separate_channels=True) as file:
+            # Copied: the library empties them when the file closes.
+            parts = [(dict(part.header), dict(part.channels)) for part in file.parts]
+            # Every layer that holds R, G and B, the unnamed one as "".
+            layers = {}
+            for header, channels in parts:
+                part = str(header.get("name", "")) if len(parts) > 1 else ""
+                for name in channels:
+                    layer, _, last = name.rpartition(".")
+                    colours = [f"{layer}.{c}" if layer else c for c in "RGB"]
+                    if last == "R" and all(c in channels for c in colours):
+                        key = ".".join(one for one in (part, layer) if one)
+                        layers[key] = (header, [channels[c].pixels for c in colours])
+            ours = any("splatpassScale" in header for header, _ in parts)
+            names = [name for _, channels in parts for name in channels]
+    except (OSError, RuntimeError, ValueError) as error:
+        raise ValueError(f"cannot read {path} as an EXR picture: {error}") from error
+    if ours:
+        raise ValueError(f"{path} holds passes written by SplatPass, not a picture of a shot")
+    if "" not in layers and len(layers) != 1:
+        found = ", ".join(sorted(layers) or names)
+        raise ValueError(f"cannot tell which colours to take from {path}: it has {found}")
+    header, colours = layers[""] if "" in layers else next(iter(layers.values()))
+    pixels = np.stack(colours, axis=-1).astype(np.float32)
+    (left, top), (right, bottom) = (np.asarray(c, int) for c in header["displayWindow"])
+    picture = np.zeros((bottom - top + 1, right - left + 1, 3), np.float32)
+    # The data window may be smaller or larger than the picture, anywhere around it.
+    x, y = np.asarray(header["dataWindow"][0], int) - (left, top)
+    height, width = pixels.shape[:2]
+    inside = (slice(max(y, 0), max(y + height, 0)), slice(max(x, 0), max(x + width, 0)))
+    target = picture[inside]
+    target[:] = pixels[max(-y, 0) :, max(-x, 0) :][: target.shape[0], : target.shape[1]]
+    return picture
+
+
+def _display(linear: np.ndarray) -> np.ndarray:
+    """Linear light as the 16 bit sRGB picture the solve and the training expect."""
+    value = np.clip(np.nan_to_num(linear, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
+    curved = np.where(value <= 0.0031308, value * 12.92, 1.055 * value ** (1 / 2.4) - 0.055)
+    return np.round(curved * 65535).astype(np.uint16)
