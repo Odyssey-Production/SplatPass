@@ -9,7 +9,8 @@ uv run lefthook install   # optional, needs lefthook
 
 ## Checks
 
-CI runs these on every pull request. Run them before you push.
+Run these before you push. CI runs them on every pull request, except the GPU tests, and then builds
+the package.
 
 ```shell
 uv run ruff format
@@ -17,6 +18,7 @@ uv run ruff check
 uv run mypy
 uv run pytest -m "not gpu"
 uv run pytest -m gpu       # needs an NVIDIA GPU; CI cannot run it, paste the result in the PR
+uv build
 ```
 
 ## Code format

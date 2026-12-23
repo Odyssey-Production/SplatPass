@@ -13,8 +13,9 @@ Fixed decisions:
 
 ## Steps
 
-Each step is one module with one public entry point. It reads and writes the types of `scene.py`, not
-the files of another step.
+Each step is one module, which may have several entry points. It reads and writes the types of
+`scene.py`, not the files of another step. The motion step writes one file per frame, because a shot
+does not fit in memory.
 
 | Step | Module | In → out |
 |---|---|---|
