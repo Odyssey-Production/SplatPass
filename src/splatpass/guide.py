@@ -117,7 +117,9 @@ def guide(
             (column // STRIDE).clamp_max(coarse.shape[1] - 1),
         ] = 1
         near = max_pool2d(near[None, None], 2 * reach + 1, 1, reach)[0, 0]
-        weights.append(_blur(torch.where(near > 0, weight, 1.0), reach))
+        weight = torch.where(near > 0, weight, 1.0)
+        # The blur only softens outward: a patch with no track keeps its full weight, however small.
+        weights.append(torch.maximum(weight, _blur(weight, reach)))
     weight = interpolate(torch.stack(weights)[:, None], (height, width), mode="bilinear")[:, 0]
     weight = FLOOR + (1 - FLOOR) * weight.clamp(0, 1)
     full = 100 * float((weight >= 1).float().mean())

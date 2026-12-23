@@ -197,3 +197,14 @@ def test_the_slope_is_read_at_the_same_size_of_picture_at_any_resolution() -> No
         return float(train._depth_loss(bumps, ones, target, ones))
 
     assert loss(2) == pytest.approx(loss(1), rel=0.05)
+
+
+def test_a_small_patch_without_tracks_keeps_the_full_weight() -> None:
+    """As under a person who walks: too small to outlast a blur of the weights."""
+    cameras, points, tracks, truth = _scene(1.0)
+    # No track within 28 px of this pixel; the weight is read from the tracks up to 12 px away.
+    kept = (tracks.xy - torch.tensor([90.0, 90.0])).norm(dim=-1) > 28
+    holed = Tracks(tracks.frame[kept], tracks.point[kept], tracks.xy[kept])
+    _, weight = guide.guide(cameras, points, holed, truth)
+    assert float(weight[6, 90, 90]) > 0.99
+    assert float(weight[6, 90, 40]) < guide.FLOOR + 0.1
