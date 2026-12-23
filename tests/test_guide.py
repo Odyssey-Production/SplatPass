@@ -5,9 +5,24 @@ import torch
 
 from splatpass import guide, train
 from splatpass.scene import Cameras, Tracks
-from synthetic import make_shot
+from synthetic import _cast, camera_path
 
-_shot = functools.cache(lambda: make_shot(width=320, height=180, frames=12, still=True))
+
+@functools.cache
+def _shot() -> tuple[float, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Lens, rotations, centres and seen world points of a synthetic shot of 320 x 180."""
+    focal = 1.1 * 320
+    rotation, center = camera_path(12, "cpu")
+    y, x = torch.meshgrid(
+        torch.arange(180, dtype=torch.float64) + 0.5,
+        torch.arange(320, dtype=torch.float64) + 0.5,
+        indexing="ij",
+    )
+    rays = torch.stack([(x - 160) / focal, (y - 90) / focal, torch.ones_like(x)], -1)
+    positions = torch.stack(
+        [_cast(at, rays @ turn) for turn, at in zip(rotation, center, strict=True)]
+    )
+    return focal, rotation, center, positions
 
 
 @functools.cache
@@ -16,12 +31,11 @@ def _scene(travel: float) -> tuple[Cameras, torch.Tensor, Tracks, torch.Tensor]:
 
     The camera path is shrunk by `travel` towards its middle: 0 is a camera that stays in place.
     """
-    shot = _shot()
-    middle = shot.center[6]
-    center = middle + (shot.center - middle) * travel
-    cameras = Cameras(320, 180, shot.focal, shot.rotation, center)
-    seen = shot.positions[6, 2::5, 2:160:5].reshape(-1, 3)
-    truth = (shot.positions - shot.center[:, None, None]) * shot.rotation[:, 2][:, None, None]
+    focal, rotation, centers, positions = _shot()
+    middle = centers[6]
+    cameras = Cameras(320, 180, focal, rotation, middle + (centers - middle) * travel)
+    seen = positions[6, 2::5, 2:160:5].reshape(-1, 3)
+    truth = (positions - centers[:, None, None]) * rotation[:, 2][:, None, None]
     truth = truth.sum(-1)
     frames, points, xy = [], [], []
     random = torch.Generator().manual_seed(0)
@@ -170,3 +184,16 @@ def test_the_depth_loss_asks_for_the_shape_but_not_on_the_sky() -> None:
     assert loss(target, ground) == 0
     # Where the model sees sky, only the distance counts, not the slope.
     assert loss(bumps, ground) > 2 * loss(bumps, sky) > 0
+
+
+def test_the_slope_is_read_at_the_same_size_of_picture_at_any_resolution() -> None:
+    """Bumps of a size in pixels at 1080p cost the same when the picture is twice as large."""
+
+    def loss(scale: int) -> float:
+        x = torch.arange(960 * scale) // scale
+        target = torch.full((540 * scale, 960 * scale), 5.0)
+        bumps = target * (1 + 0.05 * (x % 16 < 8))
+        ones = torch.ones_like(target)
+        return float(train._depth_loss(bumps, ones, target, ones))
+
+    assert loss(2) == pytest.approx(loss(1), rel=0.05)

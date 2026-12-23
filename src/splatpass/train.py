@@ -16,6 +16,7 @@ from gsplat import MCMCStrategy
 from torch import Tensor
 from torch.nn.functional import conv2d, interpolate, normalize
 
+from splatpass.guide import SURE_SKY
 from splatpass.popsift import cache_folder
 from splatpass.render import draw, facing_axes
 from splatpass.scene import Cameras, Splats
@@ -36,7 +37,7 @@ DEPTH_WEIGHT = 0.1
 """How strongly splats follow the depth of the model, where it has its full weight."""
 SLOPE_WEIGHT = 0.5
 SLOPE_GAPS = (4, 16)
-"""Pixels apart at which the slope of the depth is compared with the one of the guide."""
+"""How far apart, in pixels at 1080p, two depths are compared to give a slope."""
 SLOPE_LIMIT = 0.1
 """A step in depth larger than this, as a log ratio, is an edge: it does not pull harder."""
 
@@ -109,7 +110,7 @@ def train(
             flatness = 10 * splats.scales.amin(dim=1).mean()
             aligned = _surface_loss(image[..., 3:], rays * depth[..., None], alpha)
             loss = loss + SURFACE_WEIGHT * (aligned + flatness)
-        if guide is not None and bool(guide[1][frame].any()):
+        if guide is not None:
             loss = loss + _depth_loss(depth, alpha, *(part[frame] for part in guide))
         loss.backward()
         for optimizer in optimizers.values():
@@ -207,22 +208,25 @@ def _surface_loss(normals: Tensor, points: Tensor, alpha: Tensor) -> Tensor:
 def _depth_loss(
     depth: Tensor, alpha: Tensor, target: Tensor, weight: Tensor, sky: Tensor | None = None
 ) -> Tensor:
-    """Weighted relative error of the drawn depth, where something is drawn."""
+    """How far the drawn depth is from the guide, in value and in slope, where something is drawn.
+
+    Both are read on the log of their ratio, so that near and far count alike.
+    """
     size = depth.shape
     target, weight = (
         interpolate(x[None, None].to(depth), size, mode="bilinear")[0, 0] for x in (target, weight)
     )
-    error = (depth.clamp_min(1e-6) / target).log().abs()
+    left = (depth.clamp_min(1e-6) / target).log()
+    error = left.abs()
     loss = DEPTH_WEIGHT * (weight * error * (alpha > 0.5)).mean()
     # The slope of the depth too: it holds the shape of small things, which a ratio barely sees.
-    left = (depth.clamp_min(1e-6) / target).log()
     weight = weight * (alpha > 0.5)
     if sky is not None:
         # A flat sky has no slope to teach, and its distance slides when asked to keep one.
-        weight = weight * (
-            interpolate(sky[None, None].to(depth), size, mode="bilinear")[0, 0] < 0.5
-        )
-    for gap in SLOPE_GAPS:
+        sky = interpolate(sky[None, None].to(depth), size, mode="bilinear")[0, 0]
+        weight = weight * (sky < SURE_SKY)
+    for at_1080p in SLOPE_GAPS:
+        gap = max(1, round(at_1080p * min(size) / 1080))
         across = (left[:, gap:] - left[:, :-gap]).abs().clamp_max(SLOPE_LIMIT)
         down = (left[gap:] - left[:-gap]).abs().clamp_max(SLOPE_LIMIT)
         across = across * torch.minimum(weight[:, gap:], weight[:, :-gap])

@@ -1,7 +1,7 @@
 """Hold the training to the depth of the model where the shot cannot tell the depth itself.
 
 The model gives a relative depth for each frame. It is fitted to the still tracks of the frame, and
-it gets a weight per pixel: none where the camera sees enough parallax, full where the camera does
+it gets a weight per pixel: low where the camera sees enough parallax, full where the camera does
 not travel enough or where there is no still track to tell.
 """
 
@@ -36,6 +36,9 @@ DEPTH_STEP = 0.2
 """A track corrects what is within about this log ratio of its own depth."""
 FLOOR = 0.2
 """Weight of the guide where parallax tells the depth well: the splats get the relief from it."""
+SURE_SKY = 0.5
+"""A pixel of this sky value or more gets no correction and no slope. Stricter than `depth.SKY`, the
+threshold of the authors, as this is the value the guide was measured with."""
 
 
 def fit(model: Tensor, depth: Tensor) -> tuple[float, float]:
@@ -100,7 +103,7 @@ def guide(
     fitted = depth
     depth = _onto_tracks(cameras, fitted, points, tracks, pixels, reach)
     if sky is not None:
-        depth = torch.where(sky >= 0.5, fitted, depth)
+        depth = torch.where(sky >= SURE_SKY, fitted, depth)
     weights = []
     for frame in range(len(cameras)):
         coarse = depth[frame, STRIDE // 2 :: STRIDE, STRIDE // 2 :: STRIDE]
@@ -117,11 +120,8 @@ def guide(
         weights.append(_blur(torch.where(near > 0, weight, 1.0), reach))
     weight = interpolate(torch.stack(weights)[:, None], (height, width), mode="bilinear")[:, 0]
     weight = FLOOR + (1 - FLOOR) * weight.clamp(0, 1)
-    log.info(
-        "depth model: it guides %.0f %% of the pixels, %.0f %% of them fully",
-        100 * float((weight > 0).float().mean()),
-        100 * float((weight >= 1).float().mean()),
-    )
+    full = 100 * float((weight >= 1).float().mean())
+    log.info("depth model: full weight on %.0f %% of the pixels, part of it on the rest", full)
     return depth, weight
 
 
