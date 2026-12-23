@@ -37,7 +37,7 @@ def test_nothing_is_done_when_nothing_moves() -> None:
 
 
 @pytest.mark.gpu
-def test_lumps_are_laid_back_on_the_scene() -> None:
+def test_lumps_are_laid_back_on_the_scene(tmp_path) -> None:
     # A slow camera and a full training: else the noise of the flow marks much of the still ground.
     shot = make_shot(width=960, height=540, frames=96, device="cuda")
     images = [(image * 65535).round().cpu().numpy().astype(np.uint16) for image in shot.images]
@@ -46,7 +46,7 @@ def test_lumps_are_laid_back_on_the_scene() -> None:
     random = torch.Generator().manual_seed(0)
     points = seen[torch.randperm(len(seen), generator=random)[:4000]].cuda()
     splats = train.train(images, cameras, points, steps=10_000)
-    moving = motion.find_moving(images, cameras, splats)
+    moving = motion.find_moving(images, cameras, splats, tmp_path)
     # Make lumps, as dust does: pull what moves a fifth of the way towards the middle camera.
     eye = cameras.center[48].to(splats.means)
     lumps = torch.where(moving[:, None], eye + (splats.means - eye) * 0.8, splats.means)

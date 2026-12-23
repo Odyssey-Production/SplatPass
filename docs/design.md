@@ -22,7 +22,7 @@ the files of another step.
 | Features | `features.py` | frames → tracks (frame, point, pixel) |
 | Camera | `solve.py` | tracks → one lens, one pose per frame, points |
 | Splats | `train.py` | frames, cameras, points → splats |
-| Motion | `motion.py` | frames, cameras, splats → motion per frame and per splat |
+| Motion | `motion.py` | frames, cameras, splats → own motion and moving region per frame, moving splats |
 | Settle | `settle.py` | splats, motion → moving splats put back near the still scene around them |
 | Export | `export.py` | cameras, splats → EXR files and the USD camera |
 
@@ -67,7 +67,15 @@ Every frame is one EXR, `<shot>.<number>.exr`, 32-bit float, losslessly compress
 those of the pictures of the shot when they have some, else they start at 1001; the first one can be
 chosen.
 
-Motion is an internal step, not an output: it only tells which splats to settle.
+Motion is an internal step, not an output: it tells which splats to settle, and keeps for every frame
+the moving region and the own motion in the work folder.
+
+The own motion of a frame is the dense optical flow (OpenCV DIS, full size) minus the flow that the
+camera gives to the depth of the splats. The region is where the median own motion of 13 frames,
+measured over 3 frames, is above both 0.25 px a frame at 1512 wide and 3 times the median of the
+picture. That median serves the region only: the own motion that is kept, from one frame to the next,
+is not smoothed. A splat moves when it is seen in the region in more than half of the frames that see
+it.
 
 ## Conventions
 
@@ -96,7 +104,6 @@ Motion is an internal step, not an output: it only tells which splats to settle.
 - The depth of moving things is that of their surroundings, not measured.
 - Beside something near that hides the scene behind it, the depth of what moves comes out too near,
   by up to 20 % on a steep synthetic relief.
-- With a camera that travels fast, the noise of the flow marks still ground as moving, and slow dust
-  is missed. The noise follows `d`, the median shift in pixels per frame at 1080p that a 1 % error of
-  depth would cause. The way to fix it is to raise the limits of `motion.py` with it: slow above
-  `max(0.2, d)`, fast above `max(0.5, 2.5 d)`. No real shot has needed it so far.
+- When most of the picture moves, the threshold rises with it and the moving things are missed.
+- Behind near things that hide and show the scene, the flow is wrong and can be taken for motion.
+- Each frame keeps 5 bytes per pixel in the work folder: 2 GB for 200 frames of 1920 x 1080.

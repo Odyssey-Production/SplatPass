@@ -149,8 +149,11 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     splats = Splats(**data)
 
     def motion() -> dict[str, Any]:
-        return {"moving": find_moving(read_frames(shot), cameras, splats)}
+        # One file per frame, in the folder of the step: a shot does not fit in memory.
+        frames = work / f"motion-{cache.key('motion', splats_key, {})[0]}" / "frames"
+        return {"moving": find_moving(read_frames(shot), cameras, splats, frames)}
 
+    splats_key = key
     data, key = step(4, "motion", "motion", key, {}, motion)
     moving = data["moving"]
 
