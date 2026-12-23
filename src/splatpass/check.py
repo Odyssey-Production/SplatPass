@@ -8,6 +8,7 @@ from pathlib import Path
 
 import torch
 
+from splatpass import prebuilt
 from splatpass.popsift import cache_folder
 from splatpass.toolchain import build_environment
 
@@ -17,9 +18,22 @@ def requirements() -> list[tuple[str, str | None]]:
     found: list[tuple[str, str | None]] = []
     gpu = torch.cuda.is_available()
     found.append(("NVIDIA GPU", None if gpu else "none found: check the card and its driver"))
-    for program, name in (("ffmpeg", "FFmpeg"), ("ffprobe", "FFprobe"), ("git", "Git")):
+    # Nothing is compiled when both libraries are shipped and load.
+    shipped = gpu and prebuilt.popsift() is not None and prebuilt.gsplat()
+    programs = [("ffmpeg", "FFmpeg"), ("ffprobe", "FFprobe")]
+    for program, name in programs + ([] if shipped else [("git", "Git")]):
         there = shutil.which(program)
         found.append((name, None if there else f"install it and put {program} on the path"))
+    if shipped:
+        found.append(("compiled libraries", None))
+    else:
+        found += _build_tools()
+    found.append(("cache folder", _writable(cache_folder())))
+    return found
+
+
+def _build_tools() -> list[tuple[str, str | None]]:
+    found: list[tuple[str, str | None]] = []
     try:
         environment = build_environment()
         found.append(("C++ compiler", _compiler(environment)))
@@ -27,7 +41,6 @@ def requirements() -> list[tuple[str, str | None]]:
         environment = dict(os.environ)
         found.append(("C++ compiler", str(error)))
     found.append(("CUDA toolkit 12", _cuda_toolkit(environment)))
-    found.append(("cache folder", _writable(cache_folder())))
     return found
 
 

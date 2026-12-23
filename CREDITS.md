@@ -5,7 +5,7 @@ Third-party work that SplatPass uses. Update this file in the same pull request 
 | Name | Used for | Licence |
 |---|---|---|
 | [gsplat](https://github.com/nerfstudio-project/gsplat) | training and drawing the splats | Apache 2.0 |
-| [PopSift](https://github.com/alicevision/popsift) | SIFT features on the GPU; downloaded and compiled on the user's machine, not distributed | MPL 2.0 |
+| [PopSift](https://github.com/alicevision/popsift) | SIFT features on the GPU; compiled on the user's machine, or shipped compiled in the Windows package (source: the commit pinned in `src/splatpass/popsift.py`) | MPL 2.0 |
 | [CMake](https://cmake.org) | compiling PopSift | BSD 3-Clause |
 | [Ninja](https://ninja-build.org) | compiling the GPU code | Apache 2.0 |
 | [PyTorch](https://pytorch.org) | all GPU computing | BSD 3-Clause |
@@ -14,6 +14,14 @@ Third-party work that SplatPass uses. Update this file in the same pull request 
 | [OpenCV](https://opencv.org) | reading image sequences | Apache 2.0 |
 | [OpenEXR](https://openexr.com) | writing the passes | BSD 3-Clause |
 | [FFmpeg](https://ffmpeg.org) | decoding video, called as a separate program | LGPL 2.1+ or GPL 2+, by build |
+
+## Shipped compiled
+
+The Windows package holds gsplat and PopSift compiled (`packaging/build_prebuilt.py`). These two
+files may contain parts of the NVIDIA CUDA runtime, distributed under the CUDA Toolkit EULA:
+Attachment A (section 2.6) lists `cudart.dll`, `cudart_static.lib` and `cudadevrt.lib` as
+distributable, under the requirements of section 1.1.2. The CUDA runtime DLL itself is not shipped:
+it comes with PyTorch.
 
 ## Not allowed
 
