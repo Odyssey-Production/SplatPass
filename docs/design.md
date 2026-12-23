@@ -92,8 +92,7 @@ behind an edge, and over 9 frames, fewer when the camera is fast.
 
 The training is held to that depth with a weight per pixel. The doubt of a pixel is the track error
 over the parallax the cameras have on it: the weight grows from 0.2 at a doubt of 0.01 to 1 at 0.05,
-and is full where no still track is near; the weights are blurred, so a patch without
-tracks that is smaller than the blur gets less than full. It is held to its slope too, the difference of the log
+and is full where no still track is near, softened outward from there. It is held to its slope too, the difference of the log
 depth of pixels 4 and 16 apart at 1080p, which keeps the shape of small things.
 
 The sky value of the model keeps the correction and the slope off the sky: it has no track, and no
