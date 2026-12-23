@@ -25,6 +25,11 @@ Attachment A (section 2.6) lists `cudart.dll`, `cudart_static.lib` and `cudadevr
 distributable, under the requirements of section 1.1.2. The CUDA runtime DLL itself is not shipped:
 it comes with PyTorch.
 
+The package also ships, unchanged, an LGPL build of FFmpeg
+([BtbN](https://github.com/BtbN/FFmpeg-Builds)), `uv.exe`, and `msvcp140.dll`, `vcruntime140.dll`
+and `vcruntime140_1.dll` of the Microsoft Visual C++ Redistributable (Visual Studio licence terms).
+Their licences and sources are in the `licences` folder of the package.
+
 ## Not allowed
 
 - **SiftGPU**, also the GPU SIFT of COLMAP: its licence only covers educational, research and

@@ -107,6 +107,14 @@ if (-not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker)
     if ($LASTEXITCODE -ne 0) {
         Stop-With 'the installation did not finish: check the connection and run it again, what was downloaded completely is kept'
     }
+    # The Microsoft C++ runtime goes beside the Python of this folder, for a machine without it.
+    Get-ChildItem $env:UV_PYTHON_INSTALL_DIR -Directory -Filter 'cpython-*' -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            foreach ($dll in Get-ChildItem (Join-Path $root 'vcredist') -ErrorAction SilentlyContinue) {
+                $there = Join-Path $_.FullName $dll.Name
+                if (-not (Test-Path -LiteralPath $there)) { Copy-Item -LiteralPath $dll.FullName $there }
+            }
+        }
     Set-Content -LiteralPath $marker -Value $lock
     $held.Close()
 }
