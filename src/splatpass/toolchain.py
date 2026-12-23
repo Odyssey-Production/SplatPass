@@ -12,6 +12,8 @@ from typing import Any
 
 import torch
 
+from splatpass import prebuilt
+
 VCVARS = Path("VC/Auxiliary/Build/vcvars64.bat")
 
 
@@ -41,6 +43,8 @@ def compile_gsplat(cache: Path) -> None:
     Raises:
         RuntimeError: A build tool is missing, or the build failed.
     """
+    if prebuilt.gsplat():
+        return
     from torch.utils import cpp_extension
 
     saved = dict(os.environ)

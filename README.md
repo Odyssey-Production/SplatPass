@@ -34,6 +34,9 @@ Scale and axes are relative, not metres.
 - CUDA toolkit 12.x and a C++ compiler, to build the GPU kernels at first use: the Visual Studio Build
   Tools on Windows, GCC on Linux. `nvcc` must be on the path, or `CUDA_PATH` set
 
+A `prebuilt` folder made by `packaging/build_prebuilt.py` spares the compiler, Git and the CUDA
+toolkit. It is built for the seven CUDA architectures of PyTorch; only sm_86 has been run.
+
 The first run downloads [PopSift](https://github.com/alicevision/popsift) and compiles it, once, at a
 pinned commit. The result is kept in the cache folder of the user, or in `SPLATPASS_CACHE` if it is set.
 

@@ -16,6 +16,7 @@ from types import TracebackType
 import numpy as np
 import torch
 
+from splatpass import prebuilt
 from splatpass.toolchain import build_environment
 
 log = logging.getLogger(__name__)
@@ -116,13 +117,24 @@ def build_library() -> Path:
     """
     if not torch.cuda.is_available():
         raise RuntimeError("an NVIDIA GPU is needed")
+    if shipped := prebuilt.popsift():
+        return shipped
     major, minor = torch.cuda.get_device_capability()
     sources = b"".join(path.read_bytes() for path in sorted(WRAPPER.iterdir()))
     version = hashlib.sha1(sources).hexdigest()[:8]
     folder = cache_folder() / f"popsift-{COMMIT[:8]}-{major}{minor}-{version}"
+    if (folder / LIBRARY).is_file():
+        return folder / LIBRARY
+    return compile_library(folder, [f"{major}{minor}"])
+
+
+def compile_library(folder: Path, architectures: list[str]) -> Path:
+    """Download and compile PopSift and its wrapper in a folder, for these CUDA architectures.
+
+    Raises:
+        RuntimeError: A build tool is missing, or the build failed.
+    """
     library = folder / LIBRARY
-    if library.is_file():
-        return library
     log.info("compiling PopSift in %s, once; this takes a few minutes", folder)
     folder.mkdir(parents=True, exist_ok=True)
     environment = build_environment()
@@ -134,7 +146,10 @@ def build_library() -> Path:
     _run(["git", "-C", source, "checkout", "-q", "--force", COMMIT], environment, log_file)
     build = folder / "build"
     configure: list[str | Path] = ["cmake", "-G", "Ninja", "-S", WRAPPER, "-B", build]
-    configure += ["-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CUDA_ARCHITECTURES={major}{minor}"]
+    configure += [
+        "-DCMAKE_BUILD_TYPE=Release",
+        f"-DCMAKE_CUDA_ARCHITECTURES={';'.join(architectures)}",
+    ]
     configure += [f"-DPOPSIFT_SOURCE={source.as_posix()}"]
     if sys.platform == "win32":
         configure += ["-DCMAKE_CXX_COMPILER=cl"]
