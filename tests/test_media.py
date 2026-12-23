@@ -184,3 +184,53 @@ def test_exr_without_one_clear_picture_is_refused(tmp_path: Path) -> None:
     path.write_bytes(b"not a picture")
     with pytest.raises(ValueError, match="EXR"):
         open_shot(tmp_path)
+
+
+def _write_parts(path: Path, parts: dict[str, dict]) -> None:
+    base = {"compression": OpenEXR.ZIP_COMPRESSION, "type": OpenEXR.scanlineimage}
+    with OpenEXR.File([OpenEXR.Part(dict(base), ch, name) for name, ch in parts.items()]) as file:
+        file.write(str(path))
+
+
+def _flat(value: float, layer: str = "") -> dict:
+    return _rgb(np.full((2, 3, 3), value, np.float32), layer)
+
+
+@pytest.mark.parametrize(
+    ("layers", "chosen"),
+    [
+        (["ViewLayer.Combined", "ViewLayer.Normal"], "ViewLayer.Combined"),
+        (["ViewLayer.Combined", "Composite.Combined"], "Composite.Combined"),
+        (["diffuse", "Beauty"], "Beauty"),
+    ],
+)
+def test_the_final_picture_is_found_among_parts(tmp_path: Path, layers, chosen) -> None:
+    # As Blender writes them, with the name of the part in the channel names too.
+    parts = {name: _flat(float(name == chosen), f"{name}.") for name in layers}
+    _write_parts(tmp_path / "a.exr", parts)
+    shot = open_shot(tmp_path)
+    assert shot.layer == chosen
+    assert next(read_frames(shot))[0, 0, 0] == 65535
+
+
+def test_a_layer_can_be_chosen(tmp_path: Path) -> None:
+    parts = {f"ENV{n}.Combined": _flat(float(n == 3), f"ENV{n}.Combined.") for n in range(12)}
+    _write_parts(tmp_path / "a.exr", parts)
+    with pytest.raises(ValueError, match=r"--layer NAME: it has ENV0\.Combined, .*and 2 more$"):
+        open_shot(tmp_path)
+    frame = next(read_frames(open_shot(tmp_path, layer="ENV3.Combined")))
+    assert frame[0, 0, 0] == 65535
+    with pytest.raises(ValueError, match="no colour layer sky"):
+        open_shot(tmp_path, layer="sky")
+
+
+def test_a_folder_of_mixed_types_is_refused(tmp_path: Path) -> None:
+    picture = np.zeros((2, 3, 3), np.uint8)
+    _write_image(tmp_path / "a.1.jpg", picture)
+    _write_image(tmp_path / "a.2.jpeg", picture)
+    assert open_shot(tmp_path).width == 3
+    with pytest.raises(ValueError, match="layer"):
+        open_shot(tmp_path, layer="beauty")
+    _write_exr(tmp_path / "a.1.exr", _flat(0.0))
+    with pytest.raises(ValueError, match="mixes EXR and JPEG"):
+        open_shot(tmp_path)
