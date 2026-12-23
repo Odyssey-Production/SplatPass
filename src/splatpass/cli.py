@@ -88,7 +88,9 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     started = time.monotonic()
     if not shot_path.exists():
         raise ValueError(f"no file or folder {shot_path}")
-    shot = open_shot(shot_path, options.fps)
+    shot = open_shot(shot_path, options.fps, options.layer)
+    if shot.layer:
+        log.info("colours from the layer %s", shot.layer)
     # Every option that can be told wrong now is, before any long step.
     focal = _focal(options.fov, shot.width)
     if options.first_frame is not None and options.first_frame < 0:
@@ -120,7 +122,9 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
         tracks, count = find_tracks(read_frames(shot))
         return {"frame": tracks.frame, "point": tracks.point, "xy": tracks.xy, "count": count}
 
-    data, key = step(1, "tracks", "features", cache.input_key(files), {}, find)
+    # Another layer of the same files is another picture: nothing made from the first is reused.
+    read_from = {} if shot.layer is None else {"layer": shot.layer}
+    data, key = step(1, "tracks", "features", cache.input_key(files), read_from, find)
     count = data["count"]
     tracks = Tracks(data["frame"], data["point"], data["xy"])
     numbers = frame_numbers(shot, count, options.first_frame)
@@ -254,6 +258,7 @@ def _parser() -> argparse.ArgumentParser:
     add("shot", type=Path, help="video file, or folder of PNG, JPEG or TIFF pictures")
     add("output", type=Path, help="folder for the EXR files and the USD camera")
     add("--fps", type=float, help="frames per second, instead of the rate of the file")
+    add("--layer", metavar="NAME", help="layer of EXR pictures to take the colours from")
     add(
         "--fov",
         type=float,
