@@ -8,5 +8,9 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
 
+# Windows reads batch files with CRLF, as .gitattributes writes them.
+[*.{bat,cmd}]
+end_of_line = crlf
+
 [*.{yml,yaml,md,json}]
 indent_size = 2

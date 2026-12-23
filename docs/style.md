@@ -6,7 +6,7 @@ Tools decide the format, not people.
 |---|---|---|
 | Format | PEP 8 as written by Ruff, 100 columns | `ruff format` |
 | Lint | rule set in `pyproject.toml` | `ruff check` |
-| Types | every function is annotated | `mypy` |
+| Types | every function of `src` and `packaging` is annotated; test functions are exempt | `mypy` |
 | Docstrings | Google style, on every public module, class and function | `ruff check` (`D`) |
 | Names | full words, `snake_case`; single capitals only for matrices | `ruff check` (`N`) |
 | Commits | Conventional Commits | review |
