@@ -29,7 +29,7 @@ from splatpass.export import (
 )
 from splatpass.features import find_tracks
 from splatpass.media import Shot, open_shot, read_frames
-from splatpass.motion import find_moving
+from splatpass.motion import find_moving, frame_file
 from splatpass.scene import Cameras, Splats, Tracks
 from splatpass.settle import settle
 from splatpass.solve import solve
@@ -148,12 +148,14 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     data, key = step(3, "splats", "train", key, {}, training)
     splats = Splats(**data)
 
+    # One file per frame, in the folder of the step: a shot does not fit in memory.
+    folder = work / f"motion-{cache.key('motion', key, {})[0]}"
+    frames = folder / "frames"
+    _forget_without_frames(folder / "motion.pt", frames, count)
+
     def motion() -> dict[str, Any]:
-        # One file per frame, in the folder of the step: a shot does not fit in memory.
-        frames = work / f"motion-{cache.key('motion', splats_key, {})[0]}" / "frames"
         return {"moving": find_moving(read_frames(shot), cameras, splats, frames)}
 
-    splats_key = key
     data, key = step(4, "motion", "motion", key, {}, motion)
     moving = data["moving"]
 
@@ -227,6 +229,12 @@ def _measure(
         raise ValueError(message + " ".join(values)) from None
     check_measure(shot.width, shot.height, (x1, y1), (x2, y2), metres)
     return frame, (x1, y1), (x2, y2), metres
+
+
+def _forget_without_frames(result: Path, frames: Path, count: int) -> None:
+    """Remove the result of the motion step when a file of a frame is gone, so that it is redone."""
+    if not all(frame_file(frames, number).is_file() for number in range(count)):
+        result.unlink(missing_ok=True)
 
 
 def _check_space(output: Path, shot: Shot, name: str, numbers: list[int]) -> None:
