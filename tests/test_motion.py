@@ -37,6 +37,9 @@ def measured(request, tmp_path, monkeypatch):
 
 def test_the_region_and_the_own_motion_of_the_slide(measured) -> None:
     still, shot, _, points, moving, frames = measured
+    for frame in frames:
+        assert frame["known"].float().mean() > 0.9
+        assert not frame["own"][~frame["known"]].any()
     if still:
         share = [float(f["region"].float().mean()) for f in frames]
         print(f"region at most {max(share):.4f}, splats {float(moving.float().mean()):.4f}")

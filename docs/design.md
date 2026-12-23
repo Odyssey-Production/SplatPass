@@ -106,5 +106,8 @@ it.
 - Beside something near that hides the scene behind it, the depth of what moves comes out too near,
   by up to 20 % on a steep synthetic relief.
 - When most of the picture moves, the threshold rises with it and the moving things are missed.
+- Thin, slow dust, at the edges of a cloud or far away, is not in the moving region.
+- Where the splats cover nothing, or the point leaves the picture, the own motion is not measured:
+  the frame file says where it is known.
 - Behind near things that hide and show the scene, the flow is wrong and can be taken for motion.
 - Each frame keeps 5 bytes per pixel in the work folder: 2 GB for 200 frames of 1920 x 1080.
