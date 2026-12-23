@@ -5,6 +5,7 @@ is started again with other export options, does not compute it twice.
 """
 
 import argparse
+import functools
 import logging
 import math
 import re
@@ -32,6 +33,7 @@ from splatpass.features import find_tracks
 from splatpass.guide import guide, stays_in_place, still_depth, still_points
 from splatpass.media import Shot, open_shot, read_frames
 from splatpass.motion import find_moving
+from splatpass.region import frame_file, write_regions
 from splatpass.scene import Cameras, Splats, Tracks
 from splatpass.settle import settle
 from splatpass.solve import SCENE_RADIUS, NoParallaxError, level_axes, solve
@@ -42,7 +44,7 @@ log = logging.getLogger("splatpass")
 
 BYTES_PER_PIXEL = 35
 """Size of the written passes, measured on a real shot: 72 MB for a frame of 1920 x 1080."""
-STEPS = 7
+STEPS = 8
 STILL_FOV = 60.0
 """Horizontal angle of view of a camera that stays in place, unless --fov gives it: a still camera
 does not show its lens."""
@@ -173,40 +175,63 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
 
         model, key = step(3, "depth", "depth", key, {}, depths)
 
-    def training() -> dict[str, Any]:
-        if model is None:
-            return vars(train(read_frames(shot), cameras, points))
+    @functools.cache
+    def held() -> tuple[torch.Tensor, torch.Tensor]:
+        """The depth of the model, fitted to the scene, and its weight, on the CPU."""
+        assert model is not None
         on_cpu = Cameras(
             shot.width, shot.height, cameras.focal, cameras.rotation.cpu(), cameras.center.cpu()
         )
         relative = model["depth"].float().cpu()
-        start = points
-        if still:
-            start = still_points(on_cpu, relative[len(on_cpu) // 2], SCENE_RADIUS).cuda()
-            # From the units of the model to those of the points the splats start from.
-            _, at_start = on_cpu.project(len(on_cpu) // 2, start.cpu())
-            followed = Tracks(tracks.frame.cpu(), tracks.point.cpu(), tracks.xy.cpu())
-            depth = still_depth(relative, followed, shot.width, shot.height)
-            depth = depth * float(at_start.median() / depth[len(on_cpu) // 2].median())
-            held = depth, torch.ones_like(depth)
-        else:
+        if not still:
             sightings = Tracks(kept.frame.cpu(), kept.point.cpu(), kept.xy.cpu())
-            held = guide(on_cpu, points.cpu(), sightings, relative)
-        return vars(train(read_frames(shot), cameras, start, guide=held))
+            return guide(on_cpu, points.cpu(), sightings, relative)
+        # From the units of the model to those of the points the splats start from.
+        middle = len(on_cpu) // 2
+        _, at_start = on_cpu.project(middle, start_points().cpu())
+        followed = Tracks(tracks.frame.cpu(), tracks.point.cpu(), tracks.xy.cpu())
+        depth = still_depth(relative, followed, shot.width, shot.height)
+        depth = depth * float(at_start.median() / depth[middle].median())
+        return depth, torch.ones_like(depth)
+
+    def start_points() -> torch.Tensor:
+        if not still:
+            return points
+        assert model is not None
+        on_cpu = Cameras(
+            shot.width, shot.height, cameras.focal, cameras.rotation.cpu(), cameras.center.cpu()
+        )
+        middle = model["depth"][len(on_cpu) // 2].float().cpu()
+        return still_points(on_cpu, middle, SCENE_RADIUS).cuda()
+
+    def training() -> dict[str, Any]:
+        guided = None if model is None else held()
+        return vars(train(read_frames(shot), cameras, start_points(), guide=guided))
 
     data, key = step(4, "splats", "train", key, {"depth_model": options.depth_model}, training)
     splats = Splats(**data)
 
+    # One file per frame, in the folder of the step: a shot does not fit in memory.
+    folder = work / f"region-{cache.key('region', key, {})[0]}"
+    frames = folder / "frames"
+    _forget_without_frames(folder / "region.pt", frames, count)
+
+    def regions() -> dict[str, Any]:
+        write_regions(read_frames(shot), cameras, splats, frames)
+        return {}
+
+    step(5, "region", "region", key, {}, regions)
+
     def motion() -> dict[str, Any]:
         return {"moving": find_moving(read_frames(shot), cameras, splats)}
 
-    data, key = step(5, "motion", "motion", key, {}, motion)
+    data, key = step(6, "motion", "motion", key, {}, motion)
     moving = data["moving"]
 
     def settling() -> dict[str, Any]:
         return vars(settle(read_frames(shot), cameras, splats, moving))
 
-    data, key = step(6, "settled", "settle", key, {}, settling)
+    data, key = step(7, "settled", "settle", key, {}, settling)
     splats = Splats(**data)
 
     log.info("step %d/%d: export", STEPS, STEPS)
@@ -288,6 +313,12 @@ def _measure(
         raise ValueError(message + " ".join(values)) from None
     check_measure(shot.width, shot.height, (x1, y1), (x2, y2), metres)
     return frame, (x1, y1), (x2, y2), metres
+
+
+def _forget_without_frames(result: Path, frames: Path, count: int) -> None:
+    """Remove the result of the region step when a file of a frame is gone, so that it is redone."""
+    if not all(frame_file(frames, number).is_file() for number in range(count)):
+        result.unlink(missing_ok=True)
 
 
 def _tell_time_faults(steps: list[int], numbers: list[int]) -> None:
