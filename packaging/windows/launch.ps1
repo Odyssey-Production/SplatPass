@@ -54,7 +54,21 @@ try {
 } catch {
     Stop-With "cannot write in $root : move SplatPass to a folder of yours, such as Documents"
 }
-if ($env:SPLATPASS_DRY_RUN) { exit 0 }
+
+# Gigabytes still to be written: a cut download leaves temporary folders that uv never takes up
+# again, so they go, and what was downloaded completely is not asked for twice.
+function Get-Room {
+    Get-ChildItem (Join-Path $root '.uv\cache') -Filter '.tmp*' -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    $here = Get-ChildItem (Join-Path $root '.uv') -Recurse -File -Force -ErrorAction SilentlyContinue |
+        Measure-Object Length -Sum
+    [Math]::Max(1, [Math]::Ceiling(10 - $here.Sum / 1GB))
+}
+
+if ($env:SPLATPASS_DRY_RUN) {
+    if ($env:SPLATPASS_DRY_RUN -eq 'room') { "room $(Get-Room)" }
+    exit 0
+}
 
 # Everything stays in this folder, and nothing of the user's Python is read.
 $env:UV_CACHE_DIR = Join-Path $root '.uv\cache'
@@ -76,9 +90,16 @@ $lock = (Get-FileHash -LiteralPath (Join-Path $root 'uv.lock')).Hash
 if (-not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker) -ne $lock) {
     Write-Host 'First run: about 3.8 GB to download (PyTorch is 3.6 GB), about 8 GB on disk, in'
     Write-Host "  $root"
+    # Held while installing: another window would clear the folders of this download.
+    try {
+        $held = [IO.File]::Open((Join-Path $root 'installing'), 'OpenOrCreate', 'Write', 'None')
+    } catch {
+        Stop-With 'another window is installing SplatPass: wait for it'
+    }
+    $room = Get-Room
     $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($root))
-    if ($drive.AvailableFreeSpace -lt 10GB) {
-        Stop-With "10 GB of free space are needed on $($drive.Name)"
+    if ($drive.AvailableFreeSpace -lt $room * 1GB) {
+        Stop-With "$room GB of free space are needed on $($drive.Name)"
     }
     $uv = Join-Path $root 'uv.exe'
     if (-not (Test-Path -LiteralPath $uv)) { $uv = 'uv' }
@@ -87,6 +108,7 @@ if (-not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker)
         Stop-With 'the installation did not finish: check the connection and run it again, what was downloaded completely is kept'
     }
     Set-Content -LiteralPath $marker -Value $lock
+    $held.Close()
 }
 
 if ($Action -eq 'check') {
