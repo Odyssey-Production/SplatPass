@@ -33,6 +33,7 @@ from splatpass.motion import find_moving
 from splatpass.scene import Cameras, Splats, Tracks
 from splatpass.settle import settle
 from splatpass.solve import solve
+from splatpass.timing import time_steps
 from splatpass.train import train
 
 log = logging.getLogger("splatpass")
@@ -141,6 +142,7 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
     data, key = step(2, "camera", "solve", key, chosen, camera)
     cameras = Cameras(shot.width, shot.height, data["focal"], data["rotation"], data["center"])
     points = data["points"]
+    _tell_time_faults(time_steps(cameras, tracks), numbers)
 
     def training() -> dict[str, Any]:
         return vars(train(read_frames(shot), cameras, points))
@@ -224,6 +226,16 @@ def _measure(
         raise ValueError(message + " ".join(values)) from None
     check_measure(shot.width, shot.height, (x1, y1), (x2, y2), metres)
     return frame, (x1, y1), (x2, y2), metres
+
+
+def _tell_time_faults(steps: list[int], numbers: list[int]) -> None:
+    """Log the frames after which the video skips or repeats."""
+    skipped = [str(numbers[i]) for i, step in enumerate(steps) if step > 1]
+    repeated = [str(numbers[i]) for i, step in enumerate(steps) if step == 0]
+    if skipped:
+        log.warning("the video skips frames after %s", ", ".join(skipped))
+    if repeated:
+        log.warning("the video repeats frames after %s", ", ".join(repeated))
 
 
 def _check_space(output: Path, shot: Shot, name: str, numbers: list[int]) -> None:
