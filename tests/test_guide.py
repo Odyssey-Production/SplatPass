@@ -90,11 +90,20 @@ def test_a_camera_that_turns_does_not_stay_in_place() -> None:
     assert not guide.stays_in_place(_tracks(10.0, 0.0), 40, 1920, 1080)
 
 
-def test_a_still_camera_gets_one_scale_for_every_frame() -> None:
-    truth = 5 + torch.rand(20, 30, generator=torch.Generator().manual_seed(0)) * 20
-    scales = torch.tensor([0.8, 1.0, 1.3])
-    depth = guide.still_depth(truth * scales[:, None, None])
-    assert float((depth / truth - 1).abs().max()) < 1e-5
+def test_a_still_camera_gets_one_scale_though_most_of_the_picture_moves() -> None:
+    truth = (5 + torch.rand(1080 // 8, 1920 // 8) * 20).repeat(40, 1, 1)
+    scales = torch.linspace(0.8, 1.3, 40)
+    scales[20] = 1.0
+    tracks = _tracks(0.0, 0.6)
+    moved = truth.clone()
+    # What moves changes depth everywhere but around the still points.
+    still = tracks.xy[tracks.point >= 60]
+    keep = torch.zeros(truth.shape[1:], dtype=torch.bool)
+    column, row = (still / 8).long().unbind(1)
+    keep[row.clamp(0, 134), column.clamp(0, 239)] = True
+    moved[:, ~keep] *= torch.linspace(1.0, 3.0, 40)[:, None]
+    depth = guide.still_depth(moved * scales[:, None, None], tracks, 1920, 1080)
+    assert float((depth[:, keep] / truth[:, keep] - 1).abs().median()) < 0.01
 
 
 def test_the_depth_loss_pulls_the_right_way_and_only_where_weighted() -> None:

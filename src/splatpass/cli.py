@@ -185,7 +185,8 @@ def run(shot_path: Path, output: Path, work: Path, options: argparse.Namespace) 
             start = still_points(on_cpu, relative[len(on_cpu) // 2], SCENE_RADIUS).cuda()
             # From the units of the model to those of the points the splats start from.
             _, at_start = on_cpu.project(len(on_cpu) // 2, start.cpu())
-            depth = still_depth(relative)
+            followed = Tracks(tracks.frame.cpu(), tracks.point.cpu(), tracks.xy.cpu())
+            depth = still_depth(relative, followed, shot.width, shot.height)
             depth = depth * float(at_start.median() / depth[len(on_cpu) // 2].median())
             held = depth, torch.ones_like(depth)
         else:

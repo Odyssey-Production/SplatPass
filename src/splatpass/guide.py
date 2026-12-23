@@ -28,6 +28,8 @@ STRIDE = 4
 """The parallax is measured on one pixel of the model out of this many, each way."""
 VIEWS = 16
 """Cameras against which the parallax is measured."""
+LONG_TRACK = 8
+"""Frames a track lasts at least to tell that its place stays still."""
 STILL_PX = 1.0
 """A camera stays in place when the still part of the picture moves less than this, at 1080p."""
 
@@ -132,17 +134,42 @@ def stays_in_place(tracks: Tracks, frames: int, width: int, height: int) -> bool
     return float(torch.tensor(moved).median()) < STILL_PX * min(width, height) / 1080
 
 
-def still_depth(relative: Tensor) -> Tensor:
+def still_depth(relative: Tensor, tracks: Tracks, width: int, height: int) -> Tensor:
     """The depth of every frame of a camera that stays in place, at the scale of the middle one.
 
-    The model gives each frame its own scale. A pixel shows the same thing in most frames, so the
-    median ratio to the middle frame is the ratio of the scales.
+    The model gives each frame its own scale. The ratio of two scales is read where nothing moves:
+    at the quarter of the long tracks that move least, as moving things can fill most of the
+    picture.
 
     Args:
         relative: Frames x h x w relative depth, as the model gives it.
+        tracks: All the tracks of the shot, in pixels of a picture of `width` x `height`.
+
+    Raises:
+        ValueError: No point is followed long enough to tell what stays still.
     """
-    middle = relative[len(relative) // 2]
-    scale = torch.stack([(middle / frame.clamp_min(1e-9)).median() for frame in relative])
+    count = int(tracks.point.max()) + 1 if len(tracks.point) else 0
+    seen = torch.bincount(tracks.point, minlength=count)
+    first = torch.zeros(count, 2).to(tracks.xy)
+    # Written from the last sighting to the first, so that the first one stays.
+    order = tracks.frame.argsort(descending=True)
+    for row in order.split(max(1, count // 4)):
+        first[tracks.point[row]] = tracks.xy[row]
+    far = torch.zeros(count).to(tracks.xy)
+    far.scatter_reduce_(0, tracks.point, (tracks.xy - first[tracks.point]).norm(dim=-1), "amax")
+    long = seen >= min(LONG_TRACK, int(seen.max()) if count else 0)
+    if int(long.sum()) < LEAST_TRACKS:
+        raise ValueError("no points are followed long enough to tell what stays still")
+    still = long & (far <= far[long].quantile(0.25))
+    rows = still[tracks.point]
+    size = torch.tensor([relative.shape[2], relative.shape[1]]).to(tracks.xy)
+    cell = (tracks.xy[rows] * size / torch.tensor([width, height]).to(tracks.xy)).long().cpu()
+    column = cell[:, 0].clamp(0, relative.shape[2] - 1)
+    row = cell[:, 1].clamp(0, relative.shape[1] - 1)
+    middle = relative[len(relative) // 2][row, column]
+    scale = torch.stack(
+        [(middle / frame[row, column].clamp_min(1e-9)).median() for frame in relative]
+    )
     return relative * scale[:, None, None]
 
 
